@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -79,6 +80,109 @@ void main() {
     });
   });
 
+  group('OpenAPI', () {
+    final server = _fixture('good');
+    late Map<String, dynamic> spec;
+
+    setUpAll(() async {
+      expect(await generateRestRoutes(serverDir: server), isEmpty);
+      final file = File(p.join(p.dirname(_output(server)), 'openapi.json'));
+      spec = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+    });
+    tearDownAll(() => _cleanUp(server));
+
+    /// The operation for [verb] on [path].
+    Map<String, dynamic> op(String verb, String path) =>
+        spec['paths'][path][verb] as Map<String, dynamic>;
+
+    test('lists every route with Dart param names in the path', () {
+      final operations = [
+        for (final MapEntry(key: path, value: ops)
+            in (spec['paths'] as Map<String, dynamic>).entries)
+          for (final verb in (ops as Map<String, dynamic>).keys)
+            '${verb.toUpperCase()} $path',
+      ];
+      expect(operations, [
+        'GET /api/v1/items',
+        'POST /api/v1/items',
+        'GET /api/v1/items/{id}',
+        'PATCH /api/v1/items/{id}',
+        'DELETE /api/v1/items/{id}',
+        'POST /api/v1/items/{id}/archive',
+        'GET /api/v1/items/live-changes',
+        'GET /api/v1/items/chat',
+        'GET /api/v1/items/{itemId}/notes',
+      ]);
+    });
+
+    test('describes params, bodies and results', () {
+      expect(op('get', '/api/v1/items')['parameters'], [
+        {
+          'name': 'size',
+          'in': 'query',
+          'required': false,
+          'schema': {r'$ref': '#/components/schemas/Size'},
+        },
+        {
+          'name': 'limit',
+          'in': 'query',
+          'required': false,
+          'schema': {'type': 'integer', 'format': 'int64'},
+        },
+      ]);
+      expect(op('patch', '/api/v1/items/{id}')['requestBody'], {
+        'required': true,
+        'content': {
+          'application/json': {
+            'schema': {
+              'type': 'object',
+              'properties': {
+                'name': {'type': 'string'},
+                'due': {'type': 'string', 'format': 'date-time'},
+              },
+              'required': ['name'],
+            },
+          },
+        },
+      });
+      expect(op('post', '/api/v1/items')['responses']['201']['content'], {
+        'application/json': {
+          'schema': {'type': 'string'},
+        },
+      });
+      expect(op('delete', '/api/v1/items/{id}')['responses'], contains('204'));
+      expect(spec['components']['schemas']['Size'], {
+        'description':
+            'Item sizes; declared here to test types from the resource file '
+            'itself.',
+        'type': 'string',
+        'enum': ['small', 'large'],
+      });
+    });
+
+    test('takes summaries from doc comments', () {
+      expect(
+        op('get', '/api/v1/items')['summary'],
+        'Conventional `list` with query params.',
+      );
+    });
+
+    test('marks only secured operations, with their scopes', () {
+      expect(op('get', '/api/v1/items')['security'], isEmpty);
+      expect(op('post', '/api/v1/items/{id}/archive')['security'], [
+        {
+          'bearerAuth': ['write'],
+        },
+      ]);
+    });
+
+    test('describes WebSockets with x-websocket', () {
+      final chat = op('get', '/api/v1/items/chat');
+      expect(chat['responses'], contains('101'));
+      expect(chat['x-websocket']['incoming'], {'type': 'string'});
+    });
+  });
+
   group('invalid resources', () {
     final server = _fixture('bad');
     late List<GeneratorError> errors;
@@ -119,19 +223,34 @@ void main() {
     });
   });
 
-  test('the example server\'s checked-in routes are up to date', () async {
-    final server = p.absolute('..', '..', 'example', 'example_server');
-    final checked = File(_output(server));
-    final fresh = p.join(p.dirname(checked.path), 'api_routes.test.dart');
-    addTearDown(() {
-      if (File(fresh).existsSync()) File(fresh).deleteSync();
-    });
+  test(
+    'the example server\'s checked-in routes and spec are up to date',
+    () async {
+      final server = p.absolute('..', '..', 'example', 'example_server');
+      final checked = File(_output(server));
+      final fresh = p.join(p.dirname(checked.path), 'api_routes.test.dart');
+      addTearDown(() {
+        if (File(fresh).existsSync()) File(fresh).deleteSync();
+      });
 
-    final errors = await generateRestRoutes(
-      serverDir: server,
-      outputPath: fresh,
-    );
-    expect(errors, isEmpty);
-    expect(File(fresh).readAsStringSync(), checked.readAsStringSync());
-  });
+      final freshSpec = p.join(p.dirname(checked.path), 'openapi.test.json');
+      addTearDown(() {
+        if (File(freshSpec).existsSync()) File(freshSpec).deleteSync();
+      });
+
+      final errors = await generateRestRoutes(
+        serverDir: server,
+        outputPath: fresh,
+        openApiPath: freshSpec,
+      );
+      expect(errors, isEmpty);
+      expect(File(fresh).readAsStringSync(), checked.readAsStringSync());
+      expect(
+        File(freshSpec).readAsStringSync(),
+        File(
+          p.join(p.dirname(checked.path), 'openapi.json'),
+        ).readAsStringSync(),
+      );
+    },
+  );
 }

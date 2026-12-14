@@ -11,6 +11,7 @@ resolution: workspace
 dependencies:
   analyzer: '>=8.0.0 <13.0.0'
   path: ^1.9.0
+  yaml: ^3.1.0
 
 executables:
   serverpod_rest_generator:

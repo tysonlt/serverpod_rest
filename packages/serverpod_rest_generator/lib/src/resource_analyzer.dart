@@ -1,5 +1,7 @@
 import 'package:analyzer/dart/analysis/analysis_context_collection.dart';
 import 'package:analyzer/dart/analysis/results.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/constant/value.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/nullability_suffix.dart';
@@ -7,6 +9,7 @@ import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/diagnostic/diagnostic.dart';
 import 'package:path/path.dart' as p;
 
+import 'json_schema.dart';
 import 'model.dart';
 import 'route_path.dart';
 
@@ -42,11 +45,17 @@ class ResourceAnalyzer {
   /// the parameter types the generated code names.
   final typeImports = <String>{};
 
+  /// Builds the JSON Schemas of parameter and result types, for OpenAPI.
+  final JsonSchemaBuilder schemas;
+
   final AnalysisContextCollection _collection;
 
   /// Creates an analyzer for the resources under [apiDir].
-  ResourceAnalyzer({required this.apiDir, required this.outputDir})
-    : _collection = AnalysisContextCollection(includedPaths: [apiDir]);
+  ResourceAnalyzer({
+    required this.apiDir,
+    required this.outputDir,
+    required this.schemas,
+  }) : _collection = AnalysisContextCollection(includedPaths: [apiDir]);
 
   /// Releases the analyzer's resources.
   Future<void> dispose() => _collection.dispose();
@@ -103,6 +112,10 @@ class ResourceAnalyzer {
     }
     if (errors.length > errorCount) return null;
 
+    final access = _AccessGetters(resourceClass);
+    for (final unit in result.units) {
+      unit.unit.accept(access);
+    }
     return RestResource(
       className: context.className,
       importUri: _importUriFor(file),
@@ -110,6 +123,9 @@ class ResourceAnalyzer {
       route: RelicRoute(segments).path,
       variableName: variableNameFor(segments),
       methods: methods,
+      docs: JsonSchemaBuilder.docs(resourceClass),
+      requireLogin: access.requireLogin,
+      requiredScopes: access.requiredScopes,
     );
   }
 
@@ -184,8 +200,10 @@ class ResourceAnalyzer {
 
     var namedFormals = formals.skip(1);
     String? incomingTypeCode;
+    DartType? incomingType;
     if (formals.length > 1 && formals[1].isPositional) {
       final incoming = formals[1].type;
+      incomingType = incoming;
       if (!isStream ||
           incoming is! InterfaceType ||
           !incoming.isDartAsyncStream) {
@@ -251,6 +269,8 @@ class ResourceAnalyzer {
           typeCode: typeCode,
           source: source,
           routeParam: routeParam,
+          schema: schemas.schemaFor(formal.type),
+          required: !JsonSchemaBuilder.isNullable(formal.type),
         ),
       );
     }
@@ -271,6 +291,8 @@ class ResourceAnalyzer {
     }
     if (errors.length > errorCount) return null;
 
+    // The result: T of Future<T>, or the item type of Stream<T>.
+    final result = (returnType as InterfaceType).typeArguments.single;
     return RestMethod(
       name: name,
       verb: verb,
@@ -281,6 +303,12 @@ class ResourceAnalyzer {
       returnsVoid: returnsVoid,
       isStream: isStream,
       incomingTypeCode: incomingTypeCode,
+      resultSchema: returnsVoid ? null : schemas.schemaFor(result),
+      resultNullable: JsonSchemaBuilder.isNullable(result),
+      incomingSchema: incomingType is InterfaceType
+          ? schemas.schemaFor(incomingType.typeArguments.single)
+          : null,
+      docs: JsonSchemaBuilder.docs(method),
     );
   }
 
@@ -358,6 +386,51 @@ class ResourceAnalyzer {
   /// The import URI of [absolutePath] relative to the generated file.
   String _importUriFor(String absolutePath) =>
       p.posix.joinAll(p.split(p.relative(absolutePath, from: outputDir)));
+}
+
+/// Reads a resource's `requireLogin` and `requiredScopes` getters when their
+/// bodies are simple enough to evaluate statically (`=> true`,
+/// `=> {SomeScopes.read}`). Not overridden means the defaults (`false`, no
+/// scopes); overridden but not evaluable means `null` (unknown).
+class _AccessGetters extends RecursiveAstVisitor<void> {
+  /// The resource class whose getters are read.
+  final ClassElement resourceClass;
+
+  /// The `requireLogin` value, or `null` when it cannot be evaluated.
+  bool? requireLogin = false;
+
+  /// The `requiredScopes` names, or `null` when they cannot be evaluated.
+  List<String?>? requiredScopes = const [];
+
+  /// Creates a visitor for [resourceClass].
+  _AccessGetters(this.resourceClass);
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    final element = node.declaredFragment?.element;
+    if (!node.isGetter || element?.enclosingElement != resourceClass) return;
+    final name = node.name.lexeme;
+    if (name == 'requireLogin') requireLogin = null;
+    if (name == 'requiredScopes') requiredScopes = null;
+    final body = node.body;
+    if (body is! ExpressionFunctionBody) return;
+    final expression = body.expression;
+    switch (name) {
+      case 'requireLogin' when expression is BooleanLiteral:
+        requireLogin = expression.value;
+      case 'requiredScopes' when expression is SetOrMapLiteral:
+        final names = <String?>[];
+        for (final item in expression.elements) {
+          final scope = item is Identifier ? item.element : null;
+          final value = scope is GetterElement
+              ? scope.variable.computeConstantValue()
+              : null;
+          if (value == null) return;
+          names.add(_field(value, 'name')?.toStringValue());
+        }
+        requiredScopes = names;
+    }
+  }
 }
 
 /// What [ResourceAnalyzer] needs to know about the file being analyzed.

@@ -13,7 +13,7 @@ Design notes, decisions and status live in [`docs/plan.md`](docs/plan.md).
 | Path | What it is |
 |---|---|
 | `packages/serverpod_rest` | Runtime: `RestEndpoint`, annotations, `runRest`, `runSse`, `runWebSocket`, `RestRoutes`. |
-| `packages/serverpod_rest_generator` | CLI that reads `lib/src/api/**/*_rest.dart` and writes `lib/src/generated_rest/api_routes.dart`. |
+| `packages/serverpod_rest_generator` | CLI that reads `lib/src/api/**/*_rest.dart` and writes `lib/src/generated_rest/api_routes.dart` plus `openapi.json`. |
 | `example/example_server` | Serverpod 4.2 example with projects, tasks, live task events and chat. |
 | `example/example_client` | Its generated client, which contains no REST classes. |
 
@@ -176,7 +176,7 @@ ws.onclose = (e) => console.log('closed', e.code, e.reason);
 ## Generator
 
 ```bash
-dart run serverpod_rest_generator [--directory <server dir>] [--output <file>]
+dart run serverpod_rest_generator [--directory <server dir>] [--output <file>] [--openapi <file>]
 ```
 
 It uses `package:analyzer` like `serverpod_cli` and writes one formatted
@@ -187,10 +187,37 @@ with no route, an unsupported query type, a `:param` with no matching
 parameter, a nullable path param, two `@FromBody` params, or a method that
 returns neither a `Future` nor a `Stream`.
 
+## OpenAPI
+
+The generator also writes an OpenAPI 3.1 description,
+`lib/src/generated_rest/openapi.json`:
+
+- One operation per route, with path params under their Dart names
+  (`/api/v1/projects/{projectId}/tasks/{id}`). The `operationId` combines the
+  resource path and the method name (`v1ProjectsTasksCreate`). Summaries and
+  descriptions come from the methods' `///` comments.
+- Schemas for models and enums are taken from the generated Dart classes and
+  their `.spy.yaml` files. `serverOnly` fields are left out. A field is
+  required when it is not nullable and has no default.
+- Every error response is described as an RFC 9457 problem.
+- `bearerAuth` security on operations that need a login or scopes. The scope
+  names are listed as roles. They are read from `requireLogin` /
+  `requiredScopes` getters that return a literal (`=> true`,
+  `=> {Scopes.read}`) and from `@RequireScopes`. A getter that cannot be read
+  statically counts as "login required".
+- SSE is described as a `text/event-stream` response with the item schema in
+  `x-sse-item`. WebSockets cannot be expressed in OpenAPI, so they are a 101
+  response with `x-websocket` (auth, incoming and outgoing schemas).
+- Types it cannot describe (e.g. `ByteData`) are allowed any value, and the
+  generator prints a warning.
+
+Any OpenAPI tool can use it, e.g. `openapi-typescript` for TypeScript types,
+or Scalar / Swagger UI for docs.
+
 ## Tests
 
 ```bash
-cd packages/serverpod_rest_generator && dart test   # routes, binding, every error, example up to date
+cd packages/serverpod_rest_generator && dart test   # routes, binding, OpenAPI, every error, example up to date
 cd example/example_server && dart test test/live    # end to end; needs `serverpod start`
 ```
 
@@ -221,4 +248,6 @@ cd example/example_server && dart test test/live    # end to end; needs `serverp
   together with runtime changes (a restart was needed), and its code
   generation does not run this generator. Folding the analysis into
   `serverpod generate` is the natural next step, as is mounting on the API
-  server and OpenAPI output.
+  server. Serverpod's own model analyzer would also give the OpenAPI schemas
+  exact semantics (this experiment reads `.spy.yaml` itself for server-only
+  fields, defaults and enum serialization).

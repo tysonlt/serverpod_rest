@@ -1,0 +1,801 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "example_server REST API",
+    "version": "0.0.0"
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "tags": [
+    {
+      "name": "ChatRest",
+      "description": "Chat rooms over a WebSocket, served at `/api/v1/chat/join?room=…`.\n\nThe client's first message authenticates (`{\"token\": \"writer\"}`); each\nlater message is a [ChatMessage] posted to the room, and every message in\nthe room (including the client's own) is sent back."
+    },
+    {
+      "name": "LiveRest",
+      "description": "Live task events as Server-Sent Events, served at `/api/v1/live/events`."
+    },
+    {
+      "name": "ProjectsRest",
+      "description": "Projects: full CRUD plus a custom archive action.\n\nServed at `/api/v1/projects`. Reading needs `read`; changes need `write`."
+    },
+    {
+      "name": "TasksRest",
+      "description": "Tasks nested under a project.\n\nServed at `/api/v1/projects/:projectId/tasks`; `projectId` comes from the\n`[projectId]` folder name."
+    }
+  ],
+  "paths": {
+    "/api/v1/chat/join": {
+      "get": {
+        "operationId": "v1ChatJoin",
+        "tags": [
+          "ChatRest"
+        ],
+        "summary": "`GET /api/v1/chat/join?room=…` (WebSocket) — joins [room].",
+        "parameters": [
+          {
+            "name": "room",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switched to a WebSocket; see x-websocket."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "read"
+            ]
+          }
+        ],
+        "x-websocket": {
+          "auth": "First message: {\"token\": \"<bearer token>\"}.",
+          "incoming": {
+            "$ref": "#/components/schemas/ChatMessage"
+          },
+          "outgoing": {
+            "$ref": "#/components/schemas/ChatMessage"
+          }
+        }
+      }
+    },
+    "/api/v1/live/events": {
+      "get": {
+        "operationId": "v1LiveEvents",
+        "tags": [
+          "LiveRest"
+        ],
+        "summary": "`GET /api/v1/live/events?projectId=…` — streams a [TaskEvent] for each\nnew task, optionally only for one project.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-Sent Events: `event: <ClassName>` and `data: <JSON>` (schema in x-sse-item), plus `: ping` comments.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "x-sse-item": {
+                  "$ref": "#/components/schemas/TaskEvent"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/projects": {
+      "get": {
+        "operationId": "v1ProjectsList",
+        "tags": [
+          "ProjectsRest"
+        ],
+        "summary": "`GET /api/v1/projects?archived=false` — all projects, optionally filtered.",
+        "parameters": [
+          {
+            "name": "archived",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Project"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "operationId": "v1ProjectsCreate",
+        "tags": [
+          "ProjectsRest"
+        ],
+        "summary": "`POST /api/v1/projects` — creates a project from the request body (201).",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Project"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "read",
+              "write"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}": {
+      "get": {
+        "operationId": "v1ProjectsGet",
+        "tags": [
+          "ProjectsRest"
+        ],
+        "summary": "`GET /api/v1/projects/:id` — one project, or 404.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "v1ProjectsUpdate",
+        "tags": [
+          "ProjectsRest"
+        ],
+        "summary": "`PATCH /api/v1/projects/:id` — renames a project. An archived project\ncannot be renamed: [ProjectArchivedException] (a 400 problem).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "read",
+              "write"
+            ]
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "v1ProjectsDelete",
+        "tags": [
+          "ProjectsRest"
+        ],
+        "summary": "`DELETE /api/v1/projects/:id` — deletes a project and its tasks (204).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "read",
+              "write"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}/archive": {
+      "post": {
+        "operationId": "v1ProjectsArchive",
+        "tags": [
+          "ProjectsRest"
+        ],
+        "summary": "`POST /api/v1/projects/:id/archive` — marks a project archived.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "read",
+              "write"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/tasks": {
+      "get": {
+        "operationId": "v1ProjectsTasksList",
+        "tags": [
+          "TasksRest"
+        ],
+        "summary": "`GET …/tasks?priority=high` — the project's tasks, optionally by priority.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "priority",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TaskPriority"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Task"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "operationId": "v1ProjectsTasksCreate",
+        "tags": [
+          "TasksRest"
+        ],
+        "summary": "`POST …/tasks` with `{\"title\": …, \"priority\": …, \"dueAt\": …}` (201).",
+        "description": "Shows body fields bound to individual named params, and posts a\n[TaskEvent] to the live stream.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "priority": {
+                    "$ref": "#/components/schemas/TaskPriority"
+                  },
+                  "dueAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "title"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "read",
+              "write"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/tasks/{id}": {
+      "get": {
+        "operationId": "v1ProjectsTasksGet",
+        "tags": [
+          "TasksRest"
+        ],
+        "summary": "`GET …/tasks/:id` — one task of the project, or 404.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "read"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ChatMessage": {
+        "type": "object",
+        "description": "A message in a chat room, sent and received over the chat WebSocket.",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The message text."
+          },
+          "sender": {
+            "type": "string",
+            "description": "Who sent it; set by the server from the authenticated user."
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "TaskEvent": {
+        "type": "object",
+        "description": "Live event sent when a task is created.",
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/Task",
+            "description": "The created task."
+          }
+        },
+        "required": [
+          "task"
+        ]
+      },
+      "Task": {
+        "type": "object",
+        "description": "A task belonging to a project.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Owning project."
+          },
+          "title": {
+            "type": "string",
+            "description": "Task title."
+          },
+          "priority": {
+            "$ref": "#/components/schemas/TaskPriority",
+            "description": "Priority of the task."
+          },
+          "dueAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Optional due date."
+          }
+        },
+        "required": [
+          "projectId",
+          "title"
+        ]
+      },
+      "TaskPriority": {
+        "description": "Priority of a task.",
+        "type": "string",
+        "enum": [
+          "low",
+          "normal",
+          "high"
+        ]
+      },
+      "Project": {
+        "type": "object",
+        "description": "A project that owns tasks.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "Whether the project is archived."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "Problem": {
+        "type": "object",
+        "description": "RFC 9457 problem details.",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "param": {
+            "type": "string",
+            "description": "The Dart parameter that was missing or invalid."
+          },
+          "exception": {
+            "type": "string",
+            "description": "Class of a Serverpod exception thrown by the method."
+          },
+          "data": {
+            "type": "object",
+            "description": "Fields of that Serverpod exception."
+          }
+        },
+        "required": [
+          "type",
+          "status"
+        ]
+      }
+    },
+    "responses": {
+      "Problem": {
+        "description": "Error, as RFC 9457 problem details.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

@@ -1,3 +1,5 @@
+import 'json_schema.dart';
+
 /// The HTTP verbs a REST method can be mapped to.
 enum HttpVerb {
   /// `GET`
@@ -48,11 +50,19 @@ class RestParam {
   /// The Relic route parameter name (e.g. `p2`) for [ParamSource.path].
   final String? routeParam;
 
+  /// The JSON Schema of the value, for OpenAPI.
+  final JsonSchema schema;
+
+  /// Whether the client must send it (its type is not nullable).
+  final bool required;
+
   /// Creates a parameter binding.
   const RestParam({
     required this.name,
     required this.typeCode,
     required this.source,
+    required this.schema,
+    required this.required,
     this.routeParam,
   });
 }
@@ -88,6 +98,19 @@ class RestMethod {
   /// the type `In` of the client's messages as Dart source; otherwise `null`.
   final String? incomingTypeCode;
 
+  /// The JSON Schema of the result (or of each stream item); `null` for
+  /// `Future<void>`.
+  final JsonSchema? resultSchema;
+
+  /// Whether the result type is nullable (a `null` result is a 204).
+  final bool resultNullable;
+
+  /// The JSON Schema of each incoming WebSocket message.
+  final JsonSchema? incomingSchema;
+
+  /// The method's `///` documentation.
+  final String? docs;
+
   /// Creates a method description.
   const RestMethod({
     required this.name,
@@ -99,6 +122,10 @@ class RestMethod {
     required this.returnsVoid,
     required this.isStream,
     this.incomingTypeCode,
+    this.resultSchema,
+    this.resultNullable = false,
+    this.incomingSchema,
+    this.docs,
   });
 }
 
@@ -122,6 +149,17 @@ class RestResource {
   /// The routed methods, in declaration order.
   final List<RestMethod> methods;
 
+  /// The class's `///` documentation.
+  final String? docs;
+
+  /// The `requireLogin` getter's value: `false` when not overridden, `null`
+  /// when it cannot be evaluated statically.
+  final bool? requireLogin;
+
+  /// The scope names of the `requiredScopes` getter: empty when not
+  /// overridden, `null` when it cannot be evaluated statically.
+  final List<String?>? requiredScopes;
+
   /// Creates a resource description.
   const RestResource({
     required this.className,
@@ -130,6 +168,9 @@ class RestResource {
     required this.route,
     required this.variableName,
     required this.methods,
+    this.docs,
+    this.requireLogin,
+    this.requiredScopes,
   });
 }
 

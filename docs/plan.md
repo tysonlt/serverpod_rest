@@ -11,7 +11,6 @@ propose upstream to Serverpod.
 
 ## Non-goals (v1)
 
-- OpenAPI generation (later).
 - Generated Dart or TypeScript REST clients.
 - Model params flattened into query strings (GET/DELETE accept simple types only).
 - Mounting on the API server (needs a Serverpod core hook; see "Upstream").
@@ -250,6 +249,15 @@ Done this session:
 - relic#466 checked: SSE and WebSocket disconnects log as normal requests on
   the runner console, no handler errors.
 - README written (usage + upstream findings).
+- OpenAPI 3.1 output (decided: "simplest version"): the generator also writes
+  `openapi.json` (`--openapi` to move it). Schemas come from the analyzer's
+  Dart types (`json_schema.dart`) plus a `.spy.yaml` index
+  (`model_index.dart`) for `serverOnly`, defaults and `serialized: byIndex`.
+  Security is read statically from literal `requireLogin`/`requiredScopes`
+  getters (`_AccessGetters`); unreadable counts as login required. SSE is
+  described via `x-sse-item`, WebSockets via a 101 plus `x-websocket`.
+  Unsupported types become `{}` with a warning. Generator tests: 23 pass
+  (incl. the example's spec up to date).
 - Errors are RFC 9457 problems (decided after the README). Example gained
   `ProjectArchivedException` (PATCH on an archived project) to cover the
   `SerializableException` path; live tests check every problem body.
@@ -298,10 +306,19 @@ Not started (then): the generator — done in session 2.
 
 ## Next steps
 
-Decision pending: whether OpenAPI output is worth it (user to decide after
-JSON errors). If yes: spec from the generator's model (routes, params, model
-schemas from `.spy.yaml` minus `serverOnly`, bearer + scopes, problem
-responses), optional served docs, and a TypeScript client generated from it.
+OpenAPI (simplest version) is built; see "Status". Redocly lint
+(recommended rules, 2026-12-14): no structural errors; the one error
+(`no-empty-servers`) is fixed with a relative `servers: [{url: /}]`. Remaining
+warnings are accepted: no `license` (the app's choice), the WebSocket
+operation has only a 101, and `ChatMessage`/`TaskEvent` are referenced only
+from the `x-websocket`/`x-sse-item` extensions. TypeScript check
+(2026-12-14): `openapi-typescript` 7.13 generates types from the spec, and a
+usage file compiles under `tsc --strict`: `Project[]` list response, task
+create body (with `@ts-expect-error` proving `title` is required and
+`priority` is the enum), path params under Dart names, optional query,
+problem error body. Field docs come through as JSDoc. Later options: serve the spec and
+docs (Scalar) from the web server; a typed TypeScript helper for SSE and
+WebSockets.
 
 Known gap (not conventions, which are the app's choice): methods cannot read
 request headers or set response status/headers (ETag, Link, Location,
