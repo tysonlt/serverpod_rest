@@ -420,3 +420,119 @@ Tokens: `reader` (read), `writer` (read+write).
 - Core hook to mount routes on the API server with an authenticated session.
 - OpenAPI output.
 - Open a Serverpod GitHub discussion with this repo as evidence.
+
+## Publishing and the upstream discussion (written 2026-12-14)
+
+### Steps
+
+1. **Check related upstream work first.** Search results (not yet read in
+   full) point to:
+   - serverpod/serverpod PR #6016, "Generate OpenAPI 3.1 specification for
+     endpoints" (open, per search). Read it before posting: if it lands,
+     our OpenAPI writer should share its model-schema code, and the pitch
+     should build on it rather than compete with it.
+   - Issue #591, "OpenAPI support (as base or as export)", a long-running
+     request.
+   - Issue #2110, "Adding Prefix to a particular endpoint" (mounting under
+     `/v2/` etc.).
+   - Issue #1434, CORS preflight failing from Swagger UI.
+   - relic issue #348, "OpenAPI / Swagger support" (planned, no date).
+2. **Re-check the README "Findings"** against the latest Serverpod and Relic
+   releases: `relic_io` 2.1.0 stable? `WebCallSession` request? subprotocol
+   selection?
+3. **Make the repo presentable:** it is already public at
+   github.com/tysonlt/serverpod_rest.
+   - LICENSE added (BSD-3-Clause, like Relic and serverpod_serialization; note the core `serverpod` 4.2.0 package is SSPL v1, which covers using Serverpod itself, not this code. Ask maintainers which licence a contribution should carry). Still to do: a short
+     "Status: experiment" note at the top of the README.
+   - Add screenshots or a GIF of `/api/docs` and `/app` to the README.
+   - Optional: a GitHub Actions workflow running `dart analyze` and the
+     generator tests (the live tests need Postgres and `serverpod start`).
+   - Do not publish to pub.dev yet. Package names and APIs should follow
+     the maintainers' feedback.
+4. **Open a GitHub Discussion** in serverpod/serverpod (category "Ideas", or
+   whatever the repo uses for proposals), titled something like "Proposal:
+   REST resources alongside endpoints (working prototype)". Include:
+   - **Problem:** non-Flutter clients (web, mobile, third parties, webhooks)
+     need a conventional HTTP API. Link #591 and #2110.
+   - **Prototype:** the repo link, a 10-line `projects_rest.dart` example,
+     the generated routes, the `/api/docs` screenshot, and the TypeScript
+     demo.
+   - **Design choices to discuss:**
+     - folder routing;
+     - conventional method names;
+     - WebSocket by default, with `@Sse()`;
+     - first-message auth for WebSockets;
+     - RFC 9457 errors;
+     - `RestResponse<T>`;
+     - REST kept out of the Dart client.
+   - **The feature requests below,** each small and separable.
+   - **The question:** would they take this as a core feature, as an
+     official module, or only the hooks so it can live outside the core?
+5. **Afterwards:** link the discussion from the README, and turn agreed
+   items into issues or PRs one at a time.
+
+### Feature requests for Serverpod (to make this streamlined)
+
+1. **Public authenticated-session API.** Expose
+   `createWebCallSession` (or a `Session.forRequest(request)`) so
+   long-lived streams can outlive the request's session. This removes our
+   only implementation import.
+2. **Web sessions carry the request.** `WebCallSession` should pass its
+   `Request` to `Session`, so `session.request` works in web routes.
+3. **A public way to register a group of routes**, e.g. a `RouteGroup`
+   base class with only `injectIn`, or a default `handleCall` on `Route`.
+   This removes the throwing `RestRoutes.handleCall` stub (open issue 4).
+4. **A code-generation hook in `serverpod generate` / `serverpod start`.**
+   Run extra generators, or a REST generator in core, in the same analysis
+   pass and the same watch loop. Today hot reload did not pick up
+   regenerated routes together with runtime changes.
+5. **Public model loading in `package:serverpod_cli/analyzer.dart`.** See
+   below: export `ModelSource`, `ModelHelper.loadProjectYamlModelsFromDisk`
+   and a resolved-model entry point (one call: config → validated
+   definitions).
+6. **Mount REST on the API server** (port 8080) as well as the web server,
+   with shared CORS handling (#1434).
+7. **Relic:**
+   - WebSocket subprotocol selection (enables token-in-subprotocol auth);
+   - `relic_io` 2.1.0 stable (SSE for apps on the `dart:io` adapter);
+   - relic#466 (`relic_native` logs a client disconnect as a handler
+     error).
+8. **Shared OpenAPI schema code.** If PR #6016 lands, a reusable "model →
+   JSON Schema" function that REST, RPC and modules all use.
+
+### Serverpod's model analyzer (looked at serverpod_cli 4.2.0)
+
+**What's public.** `package:serverpod_cli/analyzer.dart` is a public
+library that exports:
+- `SerializableModelAnalyzer` (`extractModelDefinition(ModelSource,
+  GeneratorConfig)`);
+- the definitions: `ClassDefinition`, `ModelClassDefinition`,
+  `ExceptionClassDefinition`, `SerializableModelFieldDefinition`,
+  `EnumDefinition`;
+- `GeneratorConfig`.
+
+Its `analyzer` constraint (`>=10 <14`) is compatible with ours.
+
+**What the definitions give.** Per field: `scope` (all / serverOnly / none),
+`hasDefaults`, `defaultModelValue`, `documentation`, `isRequired`, the
+relation, and the resolved type. Per enum: `serialized` (byName / byIndex),
+`documentation`, and `properties` (enhanced enums).
+
+**What's missing.** `ModelSource`, `ModelHelper.loadProjectYamlModelsFromDisk`
+and `StatefulAnalyzer` (which resolves types across files and modules) live
+in `src/`. Using them would mean implementation imports, plus a dependency
+on the whole CLI package. Hence feature request 5.
+
+**Gaps it exposes in our own `.spy.yaml` reader (`model_index.dart` /
+`json_schema.dart`):**
+- `scope=none` fields are not skipped. They are never serialized, but the
+  spec lists them.
+- Inherited fields (`extends:` models) are missing. `_model` reads only the
+  class's own `element.fields`.
+- Models from modules and shared packages (e.g. `serverpod_auth`'s
+  `UserInfo`) are not indexed, so their schema is `{}` with a warning.
+- `isRequired` on nullable fields is ignored. This is probably right for
+  JSON, since the value may still be null.
+
+**Fix options:** small fixes in our reader for the first two now. Or adopt
+the CLI's analyzer once it is publicly loadable, which also covers modules.
