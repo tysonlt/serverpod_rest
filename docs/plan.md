@@ -225,6 +225,37 @@ routes (curl, 2026-12-14):
 
 Re-verified against the generated routes in session 2 (SSE excepted).
 
+## Status (2026-12-14, session 3)
+
+Done this session (items 1, 4 and 6 of the "what's left" list):
+- Request access and custom responses. A named `Request` param is bound to
+  the Relic request (`ParamSource.request`, classified before type lookup,
+  left out of OpenAPI). `RestResponse<T>(body, status:, headers:)` and
+  `.notModified()` are unwrapped by the analyzer (schema from `T`,
+  `customResponse` flag so a `RestResponse<void>` is not discarded) and by
+  `runRest` (default status, no body when `null`). Web sessions do not carry
+  the request (`WebCallSession` passes none to `Session`; only
+  `MethodStreamSession` does), so the param is the only way in. This is
+  recorded in the README findings. Example: `projects.create` sends `Location`;
+  `projects.get` sends a weak `ETag` and answers `If-None-Match` with a 304.
+- Served docs. The generator embeds the compact spec in `api_routes.dart`.
+  `registerApiRoutes(pod, serveDocs: true)` adds `restDocsRoutes`
+  (`/api/openapi.json`, `/api/docs` with Scalar 1.88.0 pinned, from the CDN) to the same
+  `RestRoutes` list. `/docs` and `/openapi.json` are reserved: the analyzer
+  reports a resource that uses them as a normal `file:line` error. The example serves them only in the
+  development run mode.
+- `example/example_web`: a TypeScript page (`openapi-typescript` types,
+  `openapi-fetch` calls, esbuild bundle). The bundle is committed to
+  `example_server/web/static/app/` so the server serves it without Node.
+  `node_modules` and the generated `api.d.ts` are git-ignored. TypeScript is
+  pinned to 5, because TypeScript 7 has no JS compiler API, which
+  `openapi-typescript` 7.13 needs. Checked in Chrome: list, create (201 +
+  Location), open (ETag), check for changes (304), add task, 403 problem
+  with the reader token. The Scalar page renders the spec.
+- Tests: generator 25 pass (Request/RestResponse binding and unwrapping, the
+  reserved-path error, the embedded spec covered by the up-to-date check);
+  live 14 pass (Location, 304, served spec equals the file, docs page).
+
 ## Status (2026-12-14, session 2)
 
 Done this session:
@@ -316,14 +347,9 @@ from the `x-websocket`/`x-sse-item` extensions. TypeScript check
 usage file compiles under `tsc --strict`: `Project[]` list response, task
 create body (with `@ts-expect-error` proving `title` is required and
 `priority` is the enum), path params under Dart names, optional query,
-problem error body. Field docs come through as JSDoc. Later options: serve the spec and
-docs (Scalar) from the web server; a typed TypeScript helper for SSE and
-WebSockets.
+problem error body. Field docs come through as JSDoc.
 
-Known gap (not conventions, which are the app's choice): methods cannot read
-request headers or set response status/headers (ETag, Link, Location,
-Cache-Control, 304). Candidate: request access via an optional `RestRequest`
-param and a `RestResponse<T>(body, status:, headers:)` return wrapper.
+Later options: a typed TypeScript helper for SSE and WebSockets.
 
 The experiment's build order is complete. What remains is upstream work,
 listed under "Upstream", and open issue 4. Before proposing:

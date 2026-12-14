@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -58,7 +59,22 @@ Future<List<GeneratorError>> generateRestRoutes({
   }
   if (analyzer.errors.isNotEmpty) return analyzer.errors;
 
-  final source = writeRoutesFile(resources, analyzer.typeImports);
+  final pubspecFile = File(p.join(root, 'pubspec.yaml'));
+  final pubspec = pubspecFile.existsSync()
+      ? loadYaml(pubspecFile.readAsStringSync()) as Map
+      : const {};
+  final spec = writeOpenApi(
+    resources,
+    schemas,
+    title: '${pubspec['name'] ?? p.basename(root)} REST API',
+    version: '${pubspec['version'] ?? '0.0.0'}',
+  );
+
+  final source = writeRoutesFile(
+    resources,
+    analyzer.typeImports,
+    jsonEncode(jsonDecode(spec)),
+  );
   File(output)
     ..parent.createSync(recursive: true)
     ..writeAsStringSync(source);
@@ -68,21 +84,9 @@ Future<List<GeneratorError>> generateRestRoutes({
       GeneratorError(output, null, 'dart format failed:\n${format.stderr}'),
     ];
   }
-
-  final pubspecFile = File(p.join(root, 'pubspec.yaml'));
-  final pubspec = pubspecFile.existsSync()
-      ? loadYaml(pubspecFile.readAsStringSync()) as Map
-      : const {};
   File(
     openApiPath ?? p.join(p.dirname(output), 'openapi.json'),
-  ).writeAsStringSync(
-    writeOpenApi(
-      resources,
-      schemas,
-      title: '${pubspec['name'] ?? p.basename(root)} REST API',
-      version: '${pubspec['version'] ?? '0.0.0'}',
-    ),
-  );
+  ).writeAsStringSync(spec);
   for (final type in schemas.unsupported) {
     onWarning?.call('OpenAPI: no schema for type $type; any value allowed.');
   }

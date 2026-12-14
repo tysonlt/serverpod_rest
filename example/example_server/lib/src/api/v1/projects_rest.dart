@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:serverpod/serverpod.dart';
 import 'package:serverpod_rest/serverpod_rest.dart';
 
@@ -24,16 +26,38 @@ class ProjectsRest extends RestEndpoint {
   }
 
   /// `GET /api/v1/projects/:id` — one project, or 404.
-  Future<Project> get(Session session, {required UuidValue id}) async {
-    final project = await Project.db.findById(session, id);
-    if (project == null) throw RestException.notFound('Project $id not found.');
-    return project;
+  ///
+  /// Sends an `ETag`; a request whose `If-None-Match` matches it gets a 304
+  /// with no body.
+  Future<RestResponse<Project>> get(
+    Session session, {
+    required UuidValue id,
+    required Request request,
+  }) async {
+    final project = await _find(session, id);
+    final etag = _etag(project);
+    final headers = {'etag': etag};
+    if (request.headers['if-none-match']?.contains(etag) ?? false) {
+      return RestResponse.notModified(headers: headers);
+    }
+    return RestResponse(project, headers: headers);
   }
 
-  /// `POST /api/v1/projects` — creates a project from the request body (201).
+  /// `POST /api/v1/projects` — creates a project from the request body (201,
+  /// with a `Location` header).
   @RequireScopes([ExampleScopes.write])
-  Future<Project> create(Session session, {@FromBody() required Project project}) {
-    return Project.db.insertRow(session, project.copyWith(id: null));
+  Future<RestResponse<Project>> create(
+    Session session, {
+    @FromBody() required Project project,
+  }) async {
+    final created = await Project.db.insertRow(
+      session,
+      project.copyWith(id: null),
+    );
+    return RestResponse(
+      created,
+      headers: {'location': '/api/v1/projects/${created.id}'},
+    );
   }
 
   /// `PATCH /api/v1/projects/:id` — renames a project. An archived project
@@ -44,7 +68,7 @@ class ProjectsRest extends RestEndpoint {
     required UuidValue id,
     required String name,
   }) async {
-    final project = await get(session, id: id);
+    final project = await _find(session, id);
     if (project.archived) throw ProjectArchivedException(projectId: id);
     return Project.db.updateRow(session, project.copyWith(name: name));
   }
@@ -52,7 +76,7 @@ class ProjectsRest extends RestEndpoint {
   /// `DELETE /api/v1/projects/:id` — deletes a project and its tasks (204).
   @RequireScopes([ExampleScopes.write])
   Future<void> delete(Session session, {required UuidValue id}) async {
-    final project = await get(session, id: id);
+    final project = await _find(session, id);
     await Task.db.deleteWhere(session, where: (t) => t.projectId.equals(id));
     await Project.db.deleteRow(session, project);
   }
@@ -61,7 +85,19 @@ class ProjectsRest extends RestEndpoint {
   @Post('/:id/archive')
   @RequireScopes([ExampleScopes.write])
   Future<Project> archive(Session session, {required UuidValue id}) async {
-    final project = await get(session, id: id);
+    final project = await _find(session, id);
     return Project.db.updateRow(session, project.copyWith(archived: true));
   }
+
+  /// The project [id], or a 404.
+  Future<Project> _find(Session session, UuidValue id) async {
+    final project = await Project.db.findById(session, id);
+    if (project == null) throw RestException.notFound('Project $id not found.');
+    return project;
+  }
+
+  /// A weak entity tag for [project]'s current state. A hash of its JSON is
+  /// enough for an example; a real app might use a version column.
+  String _etag(Project project) =>
+      'W/"${jsonEncode(project.toJson()).hashCode.toRadixString(16)}"';
 }

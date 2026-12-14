@@ -154,12 +154,21 @@ class ResourceAnalyzer {
     final returnType = method.returnType;
     final isStream =
         returnType is InterfaceType && returnType.isDartAsyncStream;
-    var returnsVoid = false;
-    if (returnType is InterfaceType && returnType.isDartAsyncFuture) {
-      returnsVoid = returnType.typeArguments.single is VoidType;
-    } else if (!isStream) {
+    // The result: T of Future<T> or Future<RestResponse<T>>, or the item
+    // type of Stream<T>.
+    DartType? result;
+    var customResponse = false;
+    if (returnType is InterfaceType &&
+        (returnType.isDartAsyncFuture || isStream)) {
+      result = returnType.typeArguments.single;
+      if (!isStream && result is InterfaceType && _isRestResponse(result)) {
+        result = result.typeArguments.single;
+        customResponse = true;
+      }
+    } else {
       fail('must return a Future or a Stream.');
     }
+    final returnsVoid = !isStream && result is VoidType;
 
     final (HttpVerb, String)? route;
     if (annotated.isNotEmpty) {
@@ -197,6 +206,9 @@ class ResourceAnalyzer {
       fail(e.message);
       return null;
     }
+    if (_reservedPaths.contains(relicRoute.path)) {
+      fail('/api${relicRoute.path} is reserved for the served API docs.');
+    }
 
     var namedFormals = formals.skip(1);
     String? incomingTypeCode;
@@ -229,6 +241,18 @@ class ResourceAnalyzer {
       final paramName = formal.name!;
       if (!formal.isNamed) {
         fail('parameter "$paramName" must be a named parameter.');
+        continue;
+      }
+      if (_isRequest(formal.type)) {
+        params.add(
+          RestParam(
+            name: paramName,
+            typeCode: 'Request',
+            source: ParamSource.request,
+            schema: const {},
+            required: true,
+          ),
+        );
         continue;
       }
       final typeCode = _typeCode(formal.type, context);
@@ -289,10 +313,8 @@ class ResourceAnalyzer {
         'the path.',
       );
     }
-    if (errors.length > errorCount) return null;
+    if (errors.length > errorCount || result == null) return null;
 
-    // The result: T of Future<T>, or the item type of Stream<T>.
-    final result = (returnType as InterfaceType).typeArguments.single;
     return RestMethod(
       name: name,
       verb: verb,
@@ -301,6 +323,7 @@ class ResourceAnalyzer {
       scopes: _requiredScopes(method),
       successStatus: returnsVoid ? 204 : (name == 'create' ? 201 : 200),
       returnsVoid: returnsVoid,
+      customResponse: customResponse,
       isStream: isStream,
       incomingTypeCode: incomingTypeCode,
       resultSchema: returnsVoid ? null : schemas.schemaFor(result),
@@ -485,11 +508,26 @@ bool _isRestEndpoint(ClassElement element) => element.allSupertypes.any(
       _isFromPackage(type.element, 'serverpod_rest'),
 );
 
+/// Routes (below `/api`) that `restDocsRoutes` in `serverpod_rest` serves
+/// when `registerApiRoutes(pod, serveDocs: true)` is used.
+const _reservedPaths = {'/docs', '/openapi.json'};
+
 /// Whether [type] is Serverpod's `Session`.
 bool _isSession(DartType type) =>
     type is InterfaceType &&
     type.element.name == 'Session' &&
     _isFromPackage(type.element, 'serverpod');
+
+/// Whether [type] is Relic's `Request`, bound to the incoming request.
+bool _isRequest(DartType type) =>
+    type is InterfaceType &&
+    type.element.name == 'Request' &&
+    _isFromPackage(type.element, 'relic_core');
+
+/// Whether [type] is `RestResponse<T>`, whose `T` is the method's result.
+bool _isRestResponse(InterfaceType type) =>
+    type.element.name == 'RestResponse' &&
+    _isFromPackage(type.element, 'serverpod_rest');
 
 /// Whether [type] ends in `?`.
 bool _isNullable(DartType type) =>

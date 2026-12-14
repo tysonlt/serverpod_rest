@@ -34,6 +34,9 @@ enum ParamSource {
 
   /// One key of a JSON-object body.
   bodyField,
+
+  /// The Relic `Request` itself, for headers and other request details.
+  request,
 }
 
 /// One named argument of a REST method and how to bind it.
@@ -98,6 +101,10 @@ class RestMethod {
   /// the type `In` of the client's messages as Dart source; otherwise `null`.
   final String? incomingTypeCode;
 
+  /// Whether the method returns a `RestResponse<T>`, which sets its own
+  /// status and headers.
+  final bool customResponse;
+
   /// The JSON Schema of the result (or of each stream item); `null` for
   /// `Future<void>`.
   final JsonSchema? resultSchema;
@@ -122,6 +129,7 @@ class RestMethod {
     required this.returnsVoid,
     required this.isStream,
     this.incomingTypeCode,
+    this.customResponse = false,
     this.resultSchema,
     this.resultNullable = false,
     this.incomingSchema,

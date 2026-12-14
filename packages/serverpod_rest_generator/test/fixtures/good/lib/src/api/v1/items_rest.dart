@@ -16,8 +16,12 @@ class ItemsRest extends RestEndpoint {
   Future<List<String>> list(Session session, {Size? size, int? limit}) async =>
       [];
 
-  /// Conventional `get`.
-  Future<String> get(Session session, {required UuidValue id}) async => '';
+  /// Conventional `get`, reading the request and setting its own response.
+  Future<RestResponse<String>> get(
+    Session session, {
+    required UuidValue id,
+    required Request request,
+  }) async => RestResponse('', headers: {'etag': '"1"'});
 
   /// Conventional `create` with the whole body.
   Future<String> create(

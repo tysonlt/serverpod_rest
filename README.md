@@ -12,10 +12,11 @@ Design notes, decisions and status live in [`docs/plan.md`](docs/plan.md).
 
 | Path | What it is |
 |---|---|
-| `packages/serverpod_rest` | Runtime: `RestEndpoint`, annotations, `runRest`, `runSse`, `runWebSocket`, `RestRoutes`. |
+| `packages/serverpod_rest` | Runtime: `RestEndpoint`, annotations, `RestResponse`, `runRest`, `runSse`, `runWebSocket`, `RestRoutes`, `restDocsRoutes`. |
 | `packages/serverpod_rest_generator` | CLI that reads `lib/src/api/**/*_rest.dart` and writes `lib/src/generated_rest/api_routes.dart` plus `openapi.json`. |
 | `example/example_server` | Serverpod 4.2 example with projects, tasks, live task events and chat. |
 | `example/example_client` | Its generated client, which contains no REST classes. |
+| `example/example_web` | Browser page using a TypeScript client generated from `openapi.json`, served at `/web/app/index.html`. |
 
 The repo is a pub workspace: run `dart pub get` at the root.
 
@@ -34,7 +35,9 @@ curl -H 'Authorization: Bearer reader' localhost:8182/api/v1/projects
 ```
 
 The example accepts two fixed test tokens: `reader` (scope `read`) and
-`writer` (`read` + `write`).
+`writer` (`read` + `write`). In development it also serves the API reference
+at <http://localhost:8182/api/docs> and a demo page at
+<http://localhost:8182/web/app/index.html>.
 
 ## Declaring a resource
 
@@ -85,6 +88,10 @@ class ProjectsRest extends RestEndpoint {
   `DateTime` or an enum. Nullable means optional.
 - **Body** (POST, PUT and PATCH): one `@FromBody()` param takes the whole JSON
   body; otherwise each remaining param is a key of a JSON object.
+- **Request:** a named param of type `Request` (Relic's, exported by
+  `package:serverpod/serverpod.dart`) receives the HTTP request, for headers
+  such as `If-None-Match`. It works on SSE and WebSocket methods too, and is
+  left out of the OpenAPI description.
 - Everything is decoded with the project's `Protocol`, as in RPC. Bad input
   is a 400 that names the Dart parameter (see Errors).
 
@@ -120,6 +127,28 @@ for custom code.
 JSON from Serverpod's protocol encoding, so `serverOnly` fields stay hidden.
 Serverpod's `__className__` tags are removed; set
 `bool get includeClassNames => true` on a resource to keep them.
+
+Return `Future<RestResponse<T>>` instead of `Future<T>` to set the status or
+headers. The status defaults to the method's usual one, and a `null` body
+sends none:
+
+```dart
+Future<RestResponse<Project>> get(
+  Session session, {
+  required UuidValue id,
+  required Request request,
+}) async {
+  final project = await _find(session, id);
+  final etag = _etag(project);
+  if (request.headers['if-none-match']?.contains(etag) ?? false) {
+    return RestResponse.notModified(headers: {'etag': etag});
+  }
+  return RestResponse(project, headers: {'etag': etag});
+}
+```
+
+The OpenAPI description shows `T` with the default status; other statuses
+and headers set this way are not described.
 
 ## Streams
 
@@ -180,8 +209,8 @@ dart run serverpod_rest_generator [--directory <server dir>] [--output <file>] [
 ```
 
 It uses `package:analyzer` like `serverpod_cli` and writes one formatted
-file with `registerApiRoutes(Serverpod pod)`. Call that in `server.dart`
-before `pod.start()`. Problems are reported as `file:line: Class.method: …`;
+file with `registerApiRoutes(Serverpod pod, {bool serveDocs = false})`. Call
+that in `server.dart` before `pod.start()`. Problems are reported as `file:line: Class.method: …`;
 the generator then exits with 1 and writes nothing. Examples: a public method
 with no route, an unsupported query type, a `:param` with no matching
 parameter, a nullable path param, two `@FromBody` params, or a method that
@@ -211,14 +240,33 @@ The generator also writes an OpenAPI 3.1 description,
 - Types it cannot describe (e.g. `ByteData`) are allowed any value, and the
   generator prints a warning.
 
-Any OpenAPI tool can use it, e.g. `openapi-typescript` for TypeScript types,
-or Scalar / Swagger UI for docs.
+The description is also embedded in `api_routes.dart`.
+`registerApiRoutes(pod, serveDocs: true)` serves it at `/api/openapi.json`,
+plus an API reference page at `/api/docs`. Both are public, so the example
+turns them on only in development. The page loads
+[Scalar](https://github.com/scalar/scalar) from the jsDelivr CDN. A resource
+whose route would be `/docs` or `/openapi.json` is a generator error.
+
+Any OpenAPI tool can use it. `example/example_web` is a small page that calls
+the API through `openapi-typescript` types and `openapi-fetch`:
+
+```bash
+cd example/example_web
+npm install
+npm run build   # types from openapi.json, tsc --strict, bundle to example_server/web/static/app/
+```
+
+The bundle `app.js` is committed so the server serves the page without Node.
+It runs on the same origin as the API, so no CORS is needed. It does not use
+SSE or WebSockets: `EventSource` cannot send an `Authorization` header, and
+generated OpenAPI clients do not cover streams.
 
 ## Tests
 
 ```bash
 cd packages/serverpod_rest_generator && dart test   # routes, binding, OpenAPI, every error, example up to date
 cd example/example_server && dart test test/live    # end to end; needs `serverpod start`
+cd example/example_web && npm run build             # TypeScript client type-checks against the spec
 ```
 
 ## Findings for an upstream discussion
@@ -229,6 +277,11 @@ cd example/example_server && dart test test/live    # end to end; needs `serverp
   `SessionInternalMethods.createWebCallSession` (an implementation import),
   because the web request's session closes when the handler returns. A public
   API would remove the only internal import.
+- **Web sessions do not carry the request.** `WebCallSession` passes no
+  `Request` to `Session` (only `MethodStreamSession` does), so
+  `session.request` is null in web routes. Methods get headers through a
+  `Request` param instead; setting it on web sessions would make that
+  unnecessary.
 - **SSE needed Serverpod 4.2.** On 4.1 (`relic_io` 2.0.1) streamed bodies were
   held in dart:io's 8 KB output buffer
   ([relic#315](https://github.com/serverpod/relic/issues/315),

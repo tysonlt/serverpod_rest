@@ -11,30 +11,43 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-/// Base URL of the REST routes on the running web server.
-const _api = 'http://localhost:8182/api/v1';
+/// Where the REST routes are mounted on the running web server.
+const _mount = 'http://localhost:8182/api';
 
-/// One HTTP response: status, content type and body text.
-typedef _Reply = ({int status, String? type, String body});
+/// Base URL of the example's v1 REST routes.
+const _api = '$_mount/v1';
 
-/// Sends a [method] request to [path] with an optional bearer [token] and
-/// JSON-encoded [body] (a string is sent as is).
+/// One HTTP response: status, content type, headers and body text.
+typedef _Reply = ({
+  int status,
+  String? type,
+  HttpHeaders headers,
+  String body,
+});
+
+/// Sends a [method] request to [path] (below [base]) with an optional bearer
+/// [token], extra request [headers] and JSON-encoded [body] (a string is
+/// sent as is).
 Future<_Reply> _call(
   String method,
   String path, {
   String? token,
+  Map<String, String> headers = const {},
   Object? body,
+  String base = _api,
 }) async {
   final client = HttpClient();
   try {
-    final request = await client.openUrl(method, Uri.parse('$_api$path'));
+    final request = await client.openUrl(method, Uri.parse('$base$path'));
     if (token != null) request.headers.set('authorization', 'Bearer $token');
+    headers.forEach(request.headers.set);
     if (body != null) request.write(body is String ? body : jsonEncode(body));
     final response = await request.close();
     final text = await response.transform(utf8.decoder).join();
     return (
       status: response.statusCode,
       type: response.headers.contentType?.mimeType,
+      headers: response.headers,
       body: text,
     );
   } finally {
@@ -185,6 +198,62 @@ void main() {
         (_json(list) as List).map((p) => p['id']),
         contains(projectId),
       );
+    });
+
+    test(
+      'sets Location on create and answers If-None-Match with 304',
+      () async {
+        final created = await _call(
+          'POST',
+          '/projects',
+          token: 'writer',
+          body: {'name': 'Cached'},
+        );
+        final id = _json(created)['id'] as String;
+        addTearDown(() => _call('DELETE', '/projects/$id', token: 'writer'));
+        expect(created.status, 201);
+        expect(created.headers.value('location'), '/api/v1/projects/$id');
+
+        final first = await _call('GET', '/projects/$id', token: 'reader');
+        final etag = first.headers.value('etag');
+        expect(first.status, 200);
+        expect(etag, startsWith('W/"'));
+
+        final again = await _call(
+          'GET',
+          '/projects/$id',
+          token: 'reader',
+          headers: {'if-none-match': etag!},
+        );
+        expect(again.status, 304);
+        expect(again.body, isEmpty);
+        expect(again.headers.value('etag'), etag);
+
+        final stale = await _call(
+          'GET',
+          '/projects/$id',
+          token: 'reader',
+          headers: {'if-none-match': 'W/"other"'},
+        );
+        expect(stale.status, 200);
+      },
+    );
+
+    test('serves the OpenAPI description and the docs page', () async {
+      final spec = await _call('GET', '/openapi.json', base: _mount);
+      expect(spec.status, 200);
+      expect(spec.type, 'application/json');
+      expect(
+        _json(spec),
+        jsonDecode(
+          File('lib/src/generated_rest/openapi.json').readAsStringSync(),
+        ),
+      );
+
+      final docs = await _call('GET', '/docs', base: _mount);
+      expect(docs.status, 200);
+      expect(docs.type, 'text/html');
+      expect(docs.body, contains("url: 'openapi.json'"));
     });
 
     test('creates and filters nested tasks', () async {

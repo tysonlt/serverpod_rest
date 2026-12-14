@@ -191,7 +191,7 @@
         "tags": [
           "ProjectsRest"
         ],
-        "summary": "`POST /api/v1/projects` — creates a project from the request body (201).",
+        "summary": "`POST /api/v1/projects` — creates a project from the request body (201,\nwith a `Location` header).",
         "parameters": [],
         "requestBody": {
           "required": true,
@@ -244,6 +244,7 @@
           "ProjectsRest"
         ],
         "summary": "`GET /api/v1/projects/:id` — one project, or 404.",
+        "description": "Sends an `ETag`; a request whose `If-None-Match` matches it gets a 304\nwith no body.",
         "parameters": [
           {
             "name": "id",

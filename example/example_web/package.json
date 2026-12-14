@@ -1,0 +1,19 @@
+{
+  "name": "example_web",
+  "private": true,
+  "description": "Browser page for the example server, using a TypeScript client generated from its openapi.json.",
+  "type": "module",
+  "scripts": {
+    "gen": "openapi-typescript ../example_server/lib/src/generated_rest/openapi.json -o src/api.d.ts",
+    "check": "tsc --noEmit",
+    "build": "npm run gen && npm run check && esbuild src/main.ts --bundle --format=esm --target=es2022 --outfile=../example_server/web/static/app/app.js"
+  },
+  "dependencies": {
+    "openapi-fetch": "^0.17.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "openapi-typescript": "^7.13.0",
+    "typescript": "^5.9.3"
+  }
+}

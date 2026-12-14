@@ -3,8 +3,14 @@ import 'model.dart';
 /// Writes the Dart source of the generated routes file for [resources].
 ///
 /// [typeImports] are the extra (unprefixed) imports the parameter types need.
-/// The result is unformatted; run `dart format` on it.
-String writeRoutesFile(List<RestResource> resources, Set<String> typeImports) {
+/// [openApiJson] is embedded so `registerApiRoutes(pod, serveDocs: true)` can
+/// serve it without reading files at runtime. The result is unformatted; run
+/// `dart format` on it.
+String writeRoutesFile(
+  List<RestResource> resources,
+  Set<String> typeImports,
+  String openApiJson,
+) {
   const builtIn = {
     'package:serverpod/serverpod.dart',
     'package:serverpod_rest/serverpod_rest.dart',
@@ -29,7 +35,15 @@ String writeRoutesFile(List<RestResource> resources, Set<String> typeImports) {
       '/// Registers every REST route found under `lib/src/api/` on the web '
       'server.',
     )
-    ..writeln('void registerApiRoutes(Serverpod pod) {');
+    ..writeln('///')
+    ..writeln(
+      '/// With [serveDocs], also serves the OpenAPI description at '
+      '`/api/openapi.json`',
+    )
+    ..writeln('/// and an API reference page at `/api/docs`, both public.')
+    ..writeln(
+      'void registerApiRoutes(Serverpod pod, {bool serveDocs = false}) {',
+    );
   for (final resource in resources) {
     out.writeln(
       'final ${resource.variableName} = '
@@ -46,10 +60,14 @@ String writeRoutesFile(List<RestResource> resources, Set<String> typeImports) {
     }
   }
   out
+    ..writeln('if (serveDocs) ...restDocsRoutes(_openApiJson),')
     ..writeln(']),')
     ..writeln("'/api',")
     ..writeln(');')
-    ..writeln('}');
+    ..writeln('}')
+    ..writeln()
+    ..writeln('/// The OpenAPI description of these routes (`openapi.json`).')
+    ..writeln('const _openApiJson = ${_string(openApiJson)};');
   return out.toString();
 }
 
@@ -81,7 +99,7 @@ void _writeEntry(StringBuffer out, RestResource resource, RestMethod method) {
     );
   } else {
     final call = '$target.${method.name}(${_arguments(['session'], method)})';
-    final callback = method.returnsVoid
+    final callback = method.returnsVoid && !method.customResponse
         ? '(rest) async { await $call; return null; }'
         : '(rest) => $call';
     out.writeln(
@@ -111,6 +129,7 @@ String _read(RestParam param) => switch (param.source) {
   ParamSource.body => 'rest.body<${param.typeCode}>()',
   ParamSource.bodyField =>
     'rest.bodyField<${param.typeCode}>(${_string(param.name)})',
+  ParamSource.request => 'rest.request',
 };
 
 /// [value] as a single-quoted Dart string literal.

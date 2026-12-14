@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Example REST client</title>
+    <style>
+      body { font: 15px/1.5 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
+      section { margin-bottom: 1.5rem; }
+      ul { padding-left: 1.2rem; }
+      li button { all: unset; cursor: pointer; text-decoration: underline; }
+      pre { background: #f4f4f4; padding: .5rem; margin: .4rem 0; white-space: pre-wrap; }
+      input, select, button { font: inherit; }
+    </style>
+  </head>
+  <body>
+    <h1>Example REST client</h1>
+    <p>
+      Calls the example server's REST API through a TypeScript client
+      generated from <a href="/api/openapi.json">/api/openapi.json</a>
+      (reference: <a href="/api/docs">/api/docs</a>).
+      Built from <code>example/example_web</code>.
+    </p>
+
+    <section>
+      <label>Token
+        <select id="token">
+          <option value="writer">writer (read + write)</option>
+          <option value="reader">reader (read only: creating fails with 403)</option>
+          <option value="">none (everything fails with 401)</option>
+        </select>
+      </label>
+    </section>
+
+    <section>
+      <h2>Projects</h2>
+      <ul id="projects"></ul>
+      <form id="project-form">
+        <input id="project-name" placeholder="New project name" required>
+        <button>Create</button>
+      </form>
+    </section>
+
+    <section id="project" hidden>
+      <h2 id="project-title"></h2>
+      <button id="check">Check for changes (If-None-Match)</button>
+      <h3>Tasks</h3>
+      <ul id="tasks"></ul>
+      <form id="task-form">
+        <input id="task-title" placeholder="New task title" required>
+        <select id="task-priority">
+          <option>low</option>
+          <option selected>normal</option>
+          <option>high</option>
+        </select>
+        <button>Add task</button>
+      </form>
+    </section>
+
+    <section>
+      <h2>Log</h2>
+      <div id="log"></div>
+    </section>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

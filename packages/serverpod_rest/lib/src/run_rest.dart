@@ -8,14 +8,16 @@ import 'rest_exception.dart';
 import 'rest_json.dart';
 import 'rest_problem.dart';
 import 'rest_request.dart';
+import 'rest_response.dart';
 
 /// Runs one generated REST route: auth check, argument decoding, the call
 /// itself, and turning the result or error into an HTTP response.
 ///
 /// [call] receives the decoded [RestRequest] and returns the method's result.
 /// A `null` result (from a `void` method) becomes 204 No Content; anything
-/// else is encoded with [encodeRestJson] and sent with
-/// [successStatus]. [methodScopes] come from the method's `@RequireScopes`.
+/// else is encoded with [encodeRestJson] and sent with [successStatus]. A
+/// [RestResponse] result supplies its own status and headers.
+/// [methodScopes] come from the method's `@RequireScopes`.
 Future<Result> runRest(
   Session session,
   Request request, {
@@ -31,13 +33,24 @@ Future<Result> runRest(
   try {
     final rest = await RestRequest.read(session, request, readBody: readBody);
     final result = await call(rest);
-    if (result == null) return Response(HttpStatus.noContent);
+    final response = result is RestResponse ? result : RestResponse(result);
+    final body = response.body;
     return Response(
-      successStatus,
-      body: Body.fromString(
-        encodeRestJson(result, includeClassNames: endpoint.includeClassNames),
-        mimeType: MimeType.json,
-      ),
+      response.status ?? (body == null ? HttpStatus.noContent : successStatus),
+      headers: Headers.build((headers) {
+        for (final MapEntry(:key, :value) in response.headers.entries) {
+          headers[key] = [value];
+        }
+      }),
+      body: body == null
+          ? null
+          : Body.fromString(
+              encodeRestJson(
+                body,
+                includeClassNames: endpoint.includeClassNames,
+              ),
+              mimeType: MimeType.json,
+            ),
     );
   } catch (error, stackTrace) {
     return restErrorResponse(session, error, stackTrace);

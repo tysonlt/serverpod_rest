@@ -63,6 +63,11 @@ void main() {
       );
     });
 
+    test('passes the Request and keeps RestResponse results', () {
+      expect(source, contains('request: rest.request'));
+      expect(source, contains('call: (rest) => v1Items.get('));
+    });
+
     test('uses 201 for create and 204 for void methods', () {
       expect(source, contains('successStatus: 201'));
       expect(source, contains('successStatus: 204'));
@@ -160,6 +165,16 @@ void main() {
       });
     });
 
+    test('unwraps RestResponse and leaves the Request out', () {
+      final get = op('get', '/api/v1/items/{id}');
+      expect([for (final p in get['parameters'] as List) p['name']], ['id']);
+      expect(get['responses']['200']['content'], {
+        'application/json': {
+          'schema': {'type': 'string'},
+        },
+      });
+    });
+
     test('takes summaries from doc comments', () {
       expect(
         op('get', '/api/v1/items')['summary'],
@@ -219,7 +234,16 @@ void main() {
       expectError('replace', 'must return a Future or a Stream');
       expectError('twice', 'more than one route annotation');
       expectError('bodyOnGet', 'needs a POST, PUT or PATCH route');
-      expect(errors, hasLength(10));
+      expect(
+        messages,
+        contains(
+          allOf(
+            matches(RegExp(r'docs_rest\.dart:\d+: ')),
+            contains('DocsRest.list: /api/docs is reserved'),
+          ),
+        ),
+      );
+      expect(errors, hasLength(11));
     });
   });
 
