@@ -1,0 +1,12 @@
+name: serverpod_rest
+description: REST resources for Serverpod, served from the same process and kept out of the generated client.
+version: 0.0.1
+publish_to: none
+
+environment:
+  sdk: '^3.12.2'
+
+resolution: workspace
+
+dependencies:
+  serverpod: 4.2.0

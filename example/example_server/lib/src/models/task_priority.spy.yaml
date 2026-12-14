@@ -1,0 +1,7 @@
+### Priority of a task.
+enum: TaskPriority
+serialized: byName
+values:
+  - low
+  - normal
+  - high

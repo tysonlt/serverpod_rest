@@ -1,0 +1,224 @@
+# serverpod_rest
+
+An experiment in adding **REST resources** to [Serverpod](https://serverpod.dev)
+4.2: plain JSON over HTTP, Server-Sent Events and WebSockets, declared as Dart
+classes, served by the same Serverpod process with its sessions, auth and
+serialization, and **kept out of the generated Dart client**.
+
+The aim is to find out whether this is generic enough to propose upstream.
+Design notes, decisions and status live in [`docs/plan.md`](docs/plan.md).
+
+## Packages
+
+| Path | What it is |
+|---|---|
+| `packages/serverpod_rest` | Runtime: `RestEndpoint`, annotations, `runRest`, `runSse`, `runWebSocket`, `RestRoutes`. |
+| `packages/serverpod_rest_generator` | CLI that reads `lib/src/api/**/*_rest.dart` and writes `lib/src/generated_rest/api_routes.dart`. |
+| `example/example_server` | Serverpod 4.2 example with projects, tasks, live task events and chat. |
+| `example/example_client` | Its generated client, which contains no REST classes. |
+
+The repo is a pub workspace: run `dart pub get` at the root.
+
+## Quick start (example)
+
+```bash
+cd example/example_server
+dart run serverpod_rest_generator          # after changing lib/src/api/**
+serverpod start -- --apply-migrations      # embedded Postgres, no Docker
+```
+
+```bash
+curl -H 'Authorization: Bearer writer' -X POST -d '{"name":"Demo"}' \
+  localhost:8182/api/v1/projects
+curl -H 'Authorization: Bearer reader' localhost:8182/api/v1/projects
+```
+
+The example accepts two fixed test tokens: `reader` (scope `read`) and
+`writer` (`read` + `write`).
+
+## Declaring a resource
+
+One class per `*_rest.dart` file under `lib/src/api/`, extending
+`RestEndpoint`. It does not extend Serverpod's `Endpoint`, so
+`serverpod generate` ignores it and it never reaches the client.
+
+```dart
+// lib/src/api/v1/projects_rest.dart  →  /api/v1/projects
+class ProjectsRest extends RestEndpoint {
+  @override
+  bool get requireLogin => true;
+
+  @override
+  Set<Scope> get requiredScopes => {ExampleScopes.read};
+
+  Future<List<Project>> list(Session session, {bool? archived}) => ...;   // GET    /
+  Future<Project> get(Session session, {required UuidValue id}) => ...;   // GET    /:id
+
+  @RequireScopes([ExampleScopes.write])
+  Future<Project> create(Session session, {@FromBody() required Project project}) => ...; // POST / → 201
+
+  @RequireScopes([ExampleScopes.write])
+  Future<void> delete(Session session, {required UuidValue id}) => ...;   // DELETE /:id → 204
+
+  @Post('/:id/archive')
+  @RequireScopes([ExampleScopes.write])
+  Future<Project> archive(Session session, {required UuidValue id}) => ...;
+}
+```
+
+### Routes
+
+- Folders become URL segments, `[name]` folders become path params, and
+  snake_case becomes kebab-case:
+  `api/v1/projects/[projectId]/tasks_rest.dart` → `/api/v1/projects/:projectId/tasks`.
+- Conventional names: `list` (GET `/`), `get` (GET `/:id`), `create`
+  (POST `/`, 201), `update` (PATCH `/:id`), `replace` (PUT `/:id`) and
+  `delete` (DELETE `/:id`).
+- Any other method needs `@Get`, `@Post`, `@Put`, `@Patch` or `@Delete` with a
+  path relative to the resource, unless it returns a `Stream` (see below).
+- A `Future<void>` method answers 204.
+
+### Parameters
+
+- **Path:** a named param whose name matches a `:name` or `[name]` segment.
+- **Query** (GET and DELETE): `String`, `int`, `double`, `bool`, `UuidValue`,
+  `DateTime` or an enum. Nullable means optional.
+- **Body** (POST, PUT and PATCH): one `@FromBody()` param takes the whole JSON
+  body; otherwise each remaining param is a key of a JSON object.
+- Everything is decoded with the project's `Protocol`, as in RPC. Bad input
+  is a 400 that names the Dart parameter (see Errors).
+
+### Auth
+
+`requireLogin` and `requiredScopes` work as on `Endpoint`, using the normal
+`Authorization: Bearer` header. `@RequireScopes([...])` adds scopes for one
+method. The results are 401 (not signed in) and 403 (missing scope).
+
+### Errors
+
+Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem,
+`application/problem+json`:
+
+```json
+{"type": "about:blank", "title": "Bad Request", "status": 400,
+ "detail": "Invalid value for \"id\".", "param": "id"}
+```
+
+- `RestException(status, message, param: …)` (or `RestException.badRequest` /
+  `.notFound`) sends any status, with `message` as `detail`.
+- A Serverpod exception (`exception:` in a `.spy.yaml`) is a 400 with its
+  class as `exception` and its fields as `data`, e.g.
+  `{"type": "about:blank", "title": "Bad Request", "status": 400, "exception": "ProjectArchivedException", "data": {"projectId": "…"}}`.
+- 401 and 403 have `detail` "Not authenticated." / "Insufficient access.".
+- Anything else is a 500 with no detail, logged on the session.
+
+`restProblem(status, detail:, param:, extensions:)` builds the same response
+for custom code.
+
+### Responses
+
+JSON from Serverpod's protocol encoding, so `serverOnly` fields stay hidden.
+Serverpod's `__className__` tags are removed; set
+`bool get includeClassNames => true` on a resource to keep them.
+
+## Streams
+
+A method returning a `Stream` needs no annotation. It is served at
+`GET <resource>/<method-name>`, kebab-cased, or at the path of an explicit
+`@Get(...)`.
+
+### Server-Sent Events
+
+```dart
+// GET /api/v1/live/events?projectId=…
+Stream<TaskEvent> events(Session session, {UuidValue? projectId}) => ...;
+```
+
+Each item is sent as `event: <ClassName>` and `data: <json>`, with a `: ping`
+comment every 20 s. Auth uses the bearer header. Browsers should read the
+stream with `fetch()` (e.g. `@microsoft/fetch-event-source`), because
+`EventSource` cannot send headers.
+
+### WebSockets
+
+A Stream method that also takes a positional `Stream<In>` after its
+`Session` is a WebSocket:
+
+```dart
+// GET /api/v1/chat/join?room=…
+Stream<ChatMessage> join(Session session, Stream<ChatMessage> incoming, {required String room}) => ...;
+```
+
+Browsers cannot set headers on a WebSocket, so the **first message
+authenticates**: `{"token": "<auth key>"}`, or `{}` when no login is needed.
+Serverpod's own streaming methods do the same. Every later message, in either
+direction, is one JSON text frame. Failures close the socket:
+
+| Code | Meaning |
+|---|---|
+| 1000 | The method's stream ended. |
+| 4400 | Invalid message or param, or a 400 `RestException`. |
+| 4401 | Bad or missing token, or no auth message within 10 s. |
+| 4403 | Missing scope. |
+| 4415 | Binary frame. |
+| 4500 | Unexpected error (logged). |
+
+From a browser console on `http://localhost:8182/`:
+
+```js
+const ws = new WebSocket('ws://localhost:8182/api/v1/chat/join?room=lobby');
+ws.onopen = () => ws.send(JSON.stringify({ token: 'writer' }));
+ws.onmessage = (e) => console.log(JSON.parse(e.data));
+ws.onclose = (e) => console.log('closed', e.code, e.reason);
+// then: ws.send(JSON.stringify({ text: 'hello' }))
+```
+
+## Generator
+
+```bash
+dart run serverpod_rest_generator [--directory <server dir>] [--output <file>]
+```
+
+It uses `package:analyzer` like `serverpod_cli` and writes one formatted
+file with `registerApiRoutes(Serverpod pod)`. Call that in `server.dart`
+before `pod.start()`. Problems are reported as `file:line: Class.method: …`;
+the generator then exits with 1 and writes nothing. Examples: a public method
+with no route, an unsupported query type, a `:param` with no matching
+parameter, a nullable path param, two `@FromBody` params, or a method that
+returns neither a `Future` nor a `Stream`.
+
+## Tests
+
+```bash
+cd packages/serverpod_rest_generator && dart test   # routes, binding, every error, example up to date
+cd example/example_server && dart test test/live    # end to end; needs `serverpod start`
+```
+
+## Findings for an upstream discussion
+
+- **Keeping REST out of the client works** without touching Serverpod: a base
+  class that is not `Endpoint`, plus a separate generator.
+- **Authenticated sessions for streams** need
+  `SessionInternalMethods.createWebCallSession` (an implementation import),
+  because the web request's session closes when the handler returns. A public
+  API would remove the only internal import.
+- **SSE needed Serverpod 4.2.** On 4.1 (`relic_io` 2.0.1) streamed bodies were
+  held in dart:io's 8 KB output buffer
+  ([relic#315](https://github.com/serverpod/relic/issues/315),
+  [relic#455](https://github.com/serverpod/relic/issues/455); fixed in
+  `relic_io` 2.1.0-rc.1 by [relic#460](https://github.com/serverpod/relic/pull/460)).
+  Serverpod 4.2 serves the web server with `relic_native`, which does not
+  buffer.
+- **Relic routing rules** shaped the generated code. Separate `addRoute`
+  calls that share a prefix conflict, so every route goes into one mounted
+  `Route`. Params at the same position must share a name, so the generator
+  names them by segment index (`p2`) and maps them back to Dart names.
+- **WebSocket close codes** must be 1000 or 3000–4999 (`web_socket`'s
+  `checkCloseCode`). Codes like 1003 or 1007 throw.
+- **Token-in-subprotocol auth** (`Sec-WebSocket-Protocol`) is not possible
+  yet: Relic cannot select a subprotocol, so Chrome fails the handshake.
+- **Tooling:** `serverpod start`'s hot reload did not apply generated routes
+  together with runtime changes (a restart was needed), and its code
+  generation does not run this generator. Folding the analysis into
+  `serverpod generate` is the natural next step, as is mounting on the API
+  server and OpenAPI output.

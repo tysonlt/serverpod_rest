@@ -1,0 +1,7 @@
+### A message in a chat room, sent and received over the chat WebSocket.
+class: ChatMessage
+fields:
+  ### The message text.
+  text: String
+  ### Who sent it; set by the server from the authenticated user.
+  sender: String?

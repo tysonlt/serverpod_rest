@@ -1,0 +1,4 @@
+tags:
+  integration: {}
+  # Needs a running server (`serverpod start`); run with `dart test test/live`.
+  live: {}

@@ -1,0 +1,5 @@
+### Live event sent when a task is created.
+class: TaskEvent
+fields:
+  ### The created task.
+  task: Task

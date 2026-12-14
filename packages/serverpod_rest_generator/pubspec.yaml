@@ -1,0 +1,23 @@
+name: serverpod_rest_generator
+description: Generates Serverpod web routes for RestEndpoint classes under lib/src/api/.
+version: 0.0.1
+publish_to: none
+
+environment:
+  sdk: '^3.12.2'
+
+resolution: workspace
+
+dependencies:
+  analyzer: '>=8.0.0 <13.0.0'
+  path: ^1.9.0
+
+executables:
+  serverpod_rest_generator:
+
+dev_dependencies:
+  # serverpod and serverpod_rest are only for the test fixtures, which are
+  # resource files the tests run the generator on.
+  serverpod: 4.2.0
+  serverpod_rest: any
+  test: ^1.25.5

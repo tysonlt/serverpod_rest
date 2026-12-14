@@ -1,0 +1,5 @@
+### Thrown when changing a project that has been archived.
+exception: ProjectArchivedException
+fields:
+  ### The archived project.
+  projectId: UuidValue

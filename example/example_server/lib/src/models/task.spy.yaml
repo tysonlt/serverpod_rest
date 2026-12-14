@@ -1,0 +1,13 @@
+### A task belonging to a project.
+class: Task
+table: task
+fields:
+  id: UuidValue?, defaultPersist=random_v7
+  ### Owning project.
+  projectId: UuidValue
+  ### Task title.
+  title: String
+  ### Priority of the task.
+  priority: TaskPriority, default=normal
+  ### Optional due date.
+  dueAt: DateTime?

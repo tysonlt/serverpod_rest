@@ -1,0 +1,9 @@
+### A project that owns tasks.
+class: Project
+table: project
+fields:
+  id: UuidValue?, defaultPersist=random_v7
+  ### Display name.
+  name: String
+  ### Whether the project is archived.
+  archived: bool, default=false

@@ -1,0 +1,137 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:serverpod_rest_generator/serverpod_rest_generator.dart';
+import 'package:test/test.dart';
+
+/// Absolute path of a fixture server package under `test/fixtures/`.
+String _fixture(String name) => p.absolute('test', 'fixtures', name);
+
+/// Where a fixture's routes are generated during a test.
+String _output(String serverDir) =>
+    p.join(serverDir, 'lib', 'src', 'generated_rest', 'api_routes.dart');
+
+/// Deletes the `generated_rest` folder a test created in [serverDir].
+void _cleanUp(String serverDir) {
+  final dir = Directory(p.dirname(_output(serverDir)));
+  if (dir.existsSync()) dir.deleteSync(recursive: true);
+}
+
+/// The `(Method.x, '/route')` pairs in a generated routes file.
+List<String> _routes(String source) => [
+  for (final m in RegExp(r"Method\.(\w+),\s*'([^']*)'").allMatches(source))
+    '${m[1]!.toUpperCase()} ${m[2]}',
+];
+
+void main() {
+  group('valid resources', () {
+    final server = _fixture('good');
+    late String source;
+
+    setUpAll(() async {
+      final errors = await generateRestRoutes(serverDir: server);
+      expect(errors, isEmpty);
+      source = File(_output(server)).readAsStringSync();
+    });
+    tearDownAll(() => _cleanUp(server));
+
+    test('routes every method, ordered by resource route', () {
+      expect(_routes(source), [
+        'GET /v1/items',
+        'GET /v1/items/:p2',
+        'POST /v1/items',
+        'PATCH /v1/items/:p2',
+        'DELETE /v1/items/:p2',
+        'POST /v1/items/:p2/archive',
+        'GET /v1/items/live-changes',
+        'GET /v1/items/chat',
+        'GET /v1/items/:p2/notes',
+      ]);
+    });
+
+    test('binds query, path, body and body-field params', () {
+      expect(source, contains("size: rest.query<_r0.Size?>('size')"));
+      expect(source, contains("limit: rest.query<int?>('limit')"));
+      expect(source, contains("id: rest.path<UuidValue>('p2', name: 'id')"));
+      expect(source, contains('item: rest.body<String>()'));
+      expect(source, contains("name: rest.bodyField<String>('name')"));
+      expect(source, contains("due: rest.bodyField<DateTime?>('due')"));
+      expect(
+        source,
+        contains("itemId: rest.path<UuidValue>('p2', name: 'itemId')"),
+      );
+    });
+
+    test('uses 201 for create and 204 for void methods', () {
+      expect(source, contains('successStatus: 201'));
+      expect(source, contains('successStatus: 204'));
+      expect(source, contains('return null;'));
+    });
+
+    test('passes @RequireScopes as methodScopes', () {
+      expect(source, contains("methodScopes: {Scope('write')}"));
+    });
+
+    test('serves Stream methods as SSE or WebSocket', () {
+      expect(source, contains('runSse('));
+      expect(source, contains('runWebSocket<String>('));
+      expect(source, contains('v1Items.chat(s, incoming)'));
+    });
+  });
+
+  group('invalid resources', () {
+    final server = _fixture('bad');
+    late List<GeneratorError> errors;
+
+    setUpAll(() async {
+      errors = await generateRestRoutes(serverDir: server);
+    });
+    tearDownAll(() => _cleanUp(server));
+
+    test('writes nothing', () {
+      expect(File(_output(server)).existsSync(), isFalse);
+    });
+
+    test('reports each problem with its method and line', () {
+      final messages = errors.map((e) => e.toString()).toList();
+      void expectError(String method, String text) => expect(
+        messages,
+        contains(
+          allOf(
+            matches(RegExp(r'broken_rest\.dart:\d+: ')),
+            contains('BrokenRest.$method: '),
+            contains(text),
+          ),
+        ),
+      );
+
+      expectError('search', 'neither a conventional name');
+      expectError('list', 'query parameter "tags" must be');
+      expectError('bySlug', 'path parameter ":slug" has no matching');
+      expectError('move', 'path parameter "id" must be a non-nullable');
+      expectError('create', 'every other parameter must come from the path');
+      expectError('watch', 'the only positional parameter allowed');
+      expectError('feed', 'served with GET');
+      expectError('replace', 'must return a Future or a Stream');
+      expectError('twice', 'more than one route annotation');
+      expectError('bodyOnGet', 'needs a POST, PUT or PATCH route');
+      expect(errors, hasLength(10));
+    });
+  });
+
+  test('the example server\'s checked-in routes are up to date', () async {
+    final server = p.absolute('..', '..', 'example', 'example_server');
+    final checked = File(_output(server));
+    final fresh = p.join(p.dirname(checked.path), 'api_routes.test.dart');
+    addTearDown(() {
+      if (File(fresh).existsSync()) File(fresh).deleteSync();
+    });
+
+    final errors = await generateRestRoutes(
+      serverDir: server,
+      outputPath: fresh,
+    );
+    expect(errors, isEmpty);
+    expect(File(fresh).readAsStringSync(), checked.readAsStringSync());
+  });
+}

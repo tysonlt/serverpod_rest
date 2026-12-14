@@ -1,0 +1,11 @@
+name: _
+publish_to: none
+
+environment:
+  sdk: '^3.12.2'
+
+workspace:
+  - packages/serverpod_rest
+  - packages/serverpod_rest_generator
+  - example/example_client
+  - example/example_server
