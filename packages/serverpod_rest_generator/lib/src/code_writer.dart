@@ -84,14 +84,17 @@ void _writeEntry(StringBuffer out, RestResource resource, RestMethod method) {
       ? ''
       : 'methodScopes: {${method.scopes.map((s) => 'Scope(${s == null ? 'null' : _string(s)})').join(', ')}},';
 
-  if (method.incomingTypeCode case final incoming?) {
+  if (method.isWebSocket) {
+    final incoming = method.incomingTypeCode;
+    final positional = ['s', if (incoming != null) 'incoming'];
     out.writeln(
-      '(session, request) => runWebSocket<$incoming>(session, request, '
-      'endpoint: $target, $scopes '
+      '(session, request) => runWebSocket<${incoming ?? 'Never'}>('
+      'session, request, endpoint: $target, $scopes '
+      '${incoming == null ? 'receivesMessages: false, ' : ''}'
       'open: (s, rest, incoming) => '
-      '$target.${method.name}(${_arguments(['s', 'incoming'], method)}),),',
+      '$target.${method.name}(${_arguments(positional, method)}),),',
     );
-  } else if (method.isStream) {
+  } else if (method.isSse) {
     out.writeln(
       '(session, request) => runSse(session, request, '
       'endpoint: $target, $scopes '

@@ -42,10 +42,18 @@ lib/src/api/v1/live_rest.dart                            → /api/v1/live/events
 | `replace` | `PUT /:id` | 200 |
 | `delete` | `DELETE /:id` | 204 (`void`), else 200 |
 | other | `@Get/@Post/@Put/@Patch/@Delete('/sub/:id')` required | 200, or 204 for `void` |
-| returns `Stream<T>` | `GET /<method-name>` (kebab-case), served as SSE | stream |
-| `Stream<Out> m(Session, Stream<In> incoming, {…})` | `GET /<method-name>`, served as WebSocket | socket |
+| returns `Stream<T>` | `GET /<method-name>` (kebab-case), served as a WebSocket | socket |
+| `@Sse()` + returns `Stream<T>` | `GET /<method-name>`, served as Server-Sent Events | stream |
 
-Stream methods need no annotation (one path per method, so they cannot
+Stream methods are WebSockets by default; `@Sse()` opts into Server-Sent
+Events (decided 2026-12-14: the user found choosing SSE vs WebSocket from the
+method signature too magic). A positional `Stream<In> incoming` after
+`Session` only decides whether a WebSocket takes client messages; without
+it the socket is send-only (`runWebSocket<Never>(receivesMessages: false)`,
+and a client message closes it with 4400). `@Sse()` on a non-Stream method
+or on one with an incoming stream is an error.
+
+Stream methods need no route annotation (one path per method, so they cannot
 clash); `@Get(path)` overrides the path, and any other verb on a Stream method
 is an error. Other public methods with neither a conventional name nor an
 annotation are a generator error. Path params use Relic's `:name` syntax in annotations.
@@ -137,7 +145,8 @@ emits `methodScopes: {Scope('write')}`.
 - Errors (`file:line: Class.method: …`, exit 1, nothing written): unrouted
   public method, more than one route annotation, non-Future/Stream return,
   non-GET annotation on a Stream method, first param not a positional `Session`,
-  positional params after `Session` other than a WebSocket's `Stream<In>`, unsupported query/path type, nullable path param,
+  positional params after `Session` other than a WebSocket's `Stream<In>`,
+  `@Sse` on a non-Stream method or one with an incoming stream, unsupported query/path type, nullable path param,
   unmatched `:param`, more than one `@FromBody`, `@FromBody` plus body fields,
   `@FromBody` on GET/DELETE, compile errors in the resource file.
 - Success status: 204 for `Future<void>`, 201 for `create`, else 200.
@@ -246,7 +255,7 @@ Done this session (items 1, 4 and 6 of the "what's left" list):
   development run mode.
 - `example/example_web`: a TypeScript page (`openapi-typescript` types,
   `openapi-fetch` calls, esbuild bundle). The bundle is committed to
-  `example_server/web/static/app/` so the server serves it without Node.
+  `example_server/web/app/` (served at `/app` with `no-cache`; the `/web` static route is `immutable` for a year, so a rebuilt bundle was never reloaded) so the server serves it without Node.
   `node_modules` and the generated `api.d.ts` are git-ignored. TypeScript is
   pinned to 5, because TypeScript 7 has no JS compiler API, which
   `openapi-typescript` 7.13 needs. Checked in Chrome: list, create (201 +
@@ -349,7 +358,29 @@ create body (with `@ts-expect-error` proving `title` is required and
 `priority` is the enum), path params under Dart names, optional query,
 problem error body. Field docs come through as JSDoc.
 
-Later options: a typed TypeScript helper for SSE and WebSockets.
+Typed TypeScript stream helper (done, session 3): `example_web/src/
+rest_streams.ts`. `readEvents<T>(path, {query, token, signal})` is an async
+generator over fetch-streamed SSE (handles `: ping` comments and multi-line
+`data`); a non-2xx response throws `RestStreamError` with the problem.
+`RestSocket.open<In, Out>(path, {query, token, onMessage})` sends the
+`{"token": …}` first message, queues sends until open, and exposes `closed`
+(code + reason) and `RestCloseCode`. Paths and query params are typed from
+`paths` (checked with `@ts-expect-error` cases: unknown path, unknown query
+key, missing required `room`); item types are generic, because
+openapi-typescript ignores `x-sse-item`/`x-websocket`. The demo page follows
+the open project's task events and has a chat box. Checked in Chrome: a task
+created with curl arrived live; a chat message echoed with its sender;
+joining without a token closed with 4401, leaving with 1000. The demo page
+moved from `/web/app` to `/app` (see above).
+
+Streams default to WebSocket (session 3, later): see "Method → route
+conventions". `@Sse` added to `annotations.dart`; `RestMethod.isSse` /
+`isWebSocket`; send-only WebSockets use `runWebSocket<Never>` with
+`receivesMessages: false`. Fixture: `liveChanges` is `@Sse`, new send-only
+`ticks`; bad fixture: `notAStream`, `talk` (13 errors). Example
+`LiveRest.events` is `@Sse`. Generator 25 pass, live 14 pass. Not covered by
+a live test: the send-only WebSocket's 4400 on a client message (the example
+has no send-only socket). README now has a table of contents.
 
 The experiment's build order is complete. What remains is upstream work,
 listed under "Upstream", and open issue 4. Before proposing:

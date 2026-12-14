@@ -187,6 +187,8 @@ class ResourceAnalyzer {
       return null;
     }
     final (verb, path) = route;
+    final isSse = _restAnnotations(method).any((a) => a.$1 == 'Sse');
+    if (isSse && !isStream) fail('only a Stream method can be @Sse.');
     if (isStream && verb != HttpVerb.get) {
       fail('returns a Stream, so it is served with GET; use @Get(...).');
     }
@@ -222,6 +224,13 @@ class ResourceAnalyzer {
         fail(
           'the only positional parameter allowed after Session is the '
           'incoming Stream<T> of a WebSocket method, which returns a Stream.',
+        );
+        return null;
+      }
+      if (isSse) {
+        fail(
+          'an @Sse method cannot take incoming messages; remove @Sse to '
+          'serve it as a WebSocket.',
         );
         return null;
       }
@@ -325,6 +334,7 @@ class ResourceAnalyzer {
       returnsVoid: returnsVoid,
       customResponse: customResponse,
       isStream: isStream,
+      isSse: isSse,
       incomingTypeCode: incomingTypeCode,
       resultSchema: returnsVoid ? null : schemas.schemaFor(result),
       resultNullable: JsonSchemaBuilder.isNullable(result),

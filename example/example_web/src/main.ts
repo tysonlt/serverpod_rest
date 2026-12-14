@@ -1,14 +1,18 @@
 // Example page for the example server's REST API, using a client generated
 // from its OpenAPI description: `openapi-typescript` for the types and
-// `openapi-fetch` for the calls. Served by the server itself at
-// /web/app/index.html, so requests are same-origin and need no CORS.
+// `openapi-fetch` for the calls, plus `rest_streams.ts` for live task events
+// (Server-Sent Events) and chat (WebSocket). Served by the server itself at
+// /app/index.html, so requests are same-origin and need no CORS.
 
 import createClient, { type Middleware } from 'openapi-fetch';
 import type { components, paths } from './api';
+import { readEvents, RestSocket, RestStreamError } from './rest_streams';
 
 type Project = components['schemas']['Project'];
 type TaskPriority = components['schemas']['TaskPriority'];
 type Problem = components['schemas']['Problem'];
+type TaskEvent = components['schemas']['TaskEvent'];
+type ChatMessage = components['schemas']['ChatMessage'];
 
 /** The typed REST client; paths are absolute (`/api/v1/...`). */
 const api = createClient<paths>({ baseUrl: location.origin });
@@ -16,8 +20,8 @@ const api = createClient<paths>({ baseUrl: location.origin });
 /** Sends the token picked on the page as a bearer token. */
 const auth: Middleware = {
   onRequest({ request }) {
-    const token = element<HTMLSelectElement>('token').value;
-    if (token) request.headers.set('Authorization', `Bearer ${token}`);
+    const value = token();
+    if (value) request.headers.set('Authorization', `Bearer ${value}`);
     return request;
   },
 };
@@ -25,6 +29,17 @@ api.use(auth);
 
 /** The project whose tasks are shown, and its last ETag. */
 let selected: { project: Project; etag: string | null } | null = null;
+
+/** Stops the live events of the previously selected project. */
+let stopEvents: AbortController | null = null;
+
+/** The open chat socket, if any. */
+let chat: RestSocket<ChatMessage, ChatMessage> | null = null;
+
+/** The token picked on the page, if any. */
+function token(): string | undefined {
+  return element<HTMLSelectElement>('token').value || undefined;
+}
 
 /** The element with [id], typed as [T]. */
 function element<T extends HTMLElement>(id: string): T {
@@ -86,6 +101,29 @@ async function selectProject(id: string): Promise<void> {
     `${data.name} (ETag ${selected.etag})`;
   element('project').hidden = false;
   await loadTasks();
+  void followEvents(id);
+}
+
+/** Logs each new task in project [id] as it is created, over SSE. */
+async function followEvents(id: string): Promise<void> {
+  stopEvents?.abort();
+  const controller = new AbortController();
+  stopEvents = controller;
+  try {
+    for await (const { event, data } of readEvents<TaskEvent>(
+      '/api/v1/live/events',
+      { query: { projectId: id }, token: token(), signal: controller.signal },
+    )) {
+      log(`Live ${event}: task "${data.task.title}" [${data.task.priority}]`);
+      await loadTasks();
+    }
+  } catch (error) {
+    if (error instanceof RestStreamError) {
+      logProblem('Following live events', error.problem);
+    } else {
+      log(`Live events stopped: ${error}`);
+    }
+  }
 }
 
 /** Asks whether the selected project changed, using `If-None-Match`. */
@@ -136,7 +174,45 @@ async function createTask(event: SubmitEvent): Promise<void> {
   await loadTasks();
 }
 
+/** Joins the chat room from the form, or leaves the current one. */
+function toggleChat(event: SubmitEvent): void {
+  event.preventDefault();
+  if (chat) return chat.close();
+  const room = element<HTMLInputElement>('chat-room').value;
+  const socket = RestSocket.open<ChatMessage, ChatMessage>(
+    '/api/v1/chat/join',
+    {
+      query: { room },
+      token: token(),
+      onMessage: (message) => {
+        const item = document.createElement('li');
+        item.textContent = `${message.sender ?? '?'}: ${message.text}`;
+        element('chat-messages').append(item);
+      },
+    },
+  );
+  chat = socket;
+  element('chat-join').textContent = 'Leave';
+  element('chat-send-form').hidden = false;
+  void socket.closed.then(({ code, reason }) => {
+    log(`Chat closed: ${code}${reason ? ` (${reason})` : ''}`);
+    chat = null;
+    element('chat-join').textContent = 'Join';
+    element('chat-send-form').hidden = true;
+  });
+}
+
+/** Sends the typed chat message. */
+function sendChat(event: SubmitEvent): void {
+  event.preventDefault();
+  const input = element<HTMLInputElement>('chat-text');
+  chat?.send({ text: input.value });
+  input.value = '';
+}
+
 element<HTMLFormElement>('project-form').onsubmit = createProject;
+element<HTMLFormElement>('chat-form').onsubmit = toggleChat;
+element<HTMLFormElement>('chat-send-form').onsubmit = sendChat;
 element<HTMLFormElement>('task-form').onsubmit = createTask;
 element('check').onclick = checkForChanges;
 element('token').onchange = loadProjects;

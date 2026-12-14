@@ -6,7 +6,7 @@
   "scripts": {
     "gen": "openapi-typescript ../example_server/lib/src/generated_rest/openapi.json -o src/api.d.ts",
     "check": "tsc --noEmit",
-    "build": "npm run gen && npm run check && esbuild src/main.ts --bundle --format=esm --target=es2022 --outfile=../example_server/web/static/app/app.js"
+    "build": "npm run gen && npm run check && esbuild src/main.ts --bundle --format=esm --target=es2022 --outfile=../example_server/web/app/app.js"
   },
   "dependencies": {
     "openapi-fetch": "^0.17.0"

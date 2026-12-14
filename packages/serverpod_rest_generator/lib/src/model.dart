@@ -93,13 +93,20 @@ class RestMethod {
   /// Whether the method returns `Future<void>` (answered with 204).
   final bool returnsVoid;
 
-  /// Whether the method returns a `Stream`: served as Server-Sent Events, or
-  /// as a WebSocket when [incomingTypeCode] is set.
+  /// Whether the method returns a `Stream`: served as a WebSocket, or as
+  /// Server-Sent Events when [isSse].
   final bool isStream;
 
-  /// For a WebSocket method (`Stream<Out> m(Session, Stream<In> incoming)`),
-  /// the type `In` of the client's messages as Dart source; otherwise `null`.
+  /// Whether the `Stream` method is annotated `@Sse()`.
+  final bool isSse;
+
+  /// For a WebSocket method that takes messages
+  /// (`Stream<Out> m(Session, Stream<In> incoming)`), the type `In` of the
+  /// client's messages as Dart source; otherwise `null`.
   final String? incomingTypeCode;
+
+  /// Whether the method is served as a WebSocket.
+  bool get isWebSocket => isStream && !isSse;
 
   /// Whether the method returns a `RestResponse<T>`, which sets its own
   /// status and headers.
@@ -128,6 +135,7 @@ class RestMethod {
     required this.successStatus,
     required this.returnsVoid,
     required this.isStream,
+    this.isSse = false,
     this.incomingTypeCode,
     this.customResponse = false,
     this.resultSchema,

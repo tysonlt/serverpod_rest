@@ -8,6 +8,24 @@ serialization, and **kept out of the generated Dart client**.
 The aim is to find out whether this is generic enough to propose upstream.
 Design notes, decisions and status live in [`docs/plan.md`](docs/plan.md).
 
+## Contents
+
+- [Packages](#packages)
+- [Quick start (example)](#quick-start-example)
+- [Declaring a resource](#declaring-a-resource)
+  - [Routes](#routes)
+  - [Parameters](#parameters)
+  - [Auth](#auth)
+  - [Errors](#errors)
+  - [Responses](#responses)
+- [Streams](#streams)
+  - [WebSockets](#websockets)
+  - [Server-Sent Events](#server-sent-events)
+- [Generator](#generator)
+- [OpenAPI](#openapi)
+- [Tests](#tests)
+- [Findings for an upstream discussion](#findings-for-an-upstream-discussion)
+
 ## Packages
 
 | Path | What it is |
@@ -16,7 +34,7 @@ Design notes, decisions and status live in [`docs/plan.md`](docs/plan.md).
 | `packages/serverpod_rest_generator` | CLI that reads `lib/src/api/**/*_rest.dart` and writes `lib/src/generated_rest/api_routes.dart` plus `openapi.json`. |
 | `example/example_server` | Serverpod 4.2 example with projects, tasks, live task events and chat. |
 | `example/example_client` | Its generated client, which contains no REST classes. |
-| `example/example_web` | Browser page using a TypeScript client generated from `openapi.json`, served at `/web/app/index.html`. |
+| `example/example_web` | Browser page using a TypeScript client generated from `openapi.json`, served at `/app/index.html`. |
 
 The repo is a pub workspace: run `dart pub get` at the root.
 
@@ -37,7 +55,7 @@ curl -H 'Authorization: Bearer reader' localhost:8182/api/v1/projects
 The example accepts two fixed test tokens: `reader` (scope `read`) and
 `writer` (`read` + `write`). In development it also serves the API reference
 at <http://localhost:8182/api/docs> and a demo page at
-<http://localhost:8182/web/app/index.html>.
+<http://localhost:8182/app/index.html>.
 
 ## Declaring a resource
 
@@ -152,31 +170,27 @@ and headers set this way are not described.
 
 ## Streams
 
-A method returning a `Stream` needs no annotation. It is served at
-`GET <resource>/<method-name>`, kebab-cased, or at the path of an explicit
-`@Get(...)`.
+A method returning a `Stream` is served at `GET <resource>/<method-name>`,
+kebab-cased, or at the path of an explicit `@Get(...)`. It is a
+**WebSocket** unless it is annotated `@Sse()`.
 
-### Server-Sent Events
+### WebSockets
 
 ```dart
-// GET /api/v1/live/events?projectId=…
-Stream<TaskEvent> events(Session session, {UuidValue? projectId}) => ...;
+// GET /api/v1/chat/join?room=… — takes ChatMessages, sends ChatMessages.
+Stream<ChatMessage> join(Session session, Stream<ChatMessage> incoming, {required String room}) => ...;
+
+// GET /api/v1/prices/ticks — sends only.
+Stream<Price> ticks(Session session) => ...;
 ```
+
+A positional `Stream<In>` after the `Session` receives the client's messages.
+Without one, the socket only sends, and a client message closes it with 4400.
 
 Each item is sent as `event: <ClassName>` and `data: <json>`, with a `: ping`
 comment every 20 s. Auth uses the bearer header. Browsers should read the
 stream with `fetch()` (e.g. `@microsoft/fetch-event-source`), because
 `EventSource` cannot send headers.
-
-### WebSockets
-
-A Stream method that also takes a positional `Stream<In>` after its
-`Session` is a WebSocket:
-
-```dart
-// GET /api/v1/chat/join?room=…
-Stream<ChatMessage> join(Session session, Stream<ChatMessage> incoming, {required String room}) => ...;
-```
 
 Browsers cannot set headers on a WebSocket, so the **first message
 authenticates**: `{"token": "<auth key>"}`, or `{}` when no login is needed.
@@ -200,6 +214,18 @@ ws.onopen = () => ws.send(JSON.stringify({ token: 'writer' }));
 ws.onmessage = (e) => console.log(JSON.parse(e.data));
 ws.onclose = (e) => console.log('closed', e.code, e.reason);
 // then: ws.send(JSON.stringify({ text: 'hello' }))
+```
+
+### Server-Sent Events
+
+`@Sse()` serves a send-only Stream method as Server-Sent Events instead. SSE
+is plain HTTP, so it works through proxies that block WebSockets, and it
+authenticates with the normal bearer header:
+
+```dart
+// GET /api/v1/live/events?projectId=…
+@Sse()
+Stream<TaskEvent> events(Session session, {UuidValue? projectId}) => ...;
 ```
 
 ## Generator
@@ -253,13 +279,32 @@ the API through `openapi-typescript` types and `openapi-fetch`:
 ```bash
 cd example/example_web
 npm install
-npm run build   # types from openapi.json, tsc --strict, bundle to example_server/web/static/app/
+npm run build   # types from openapi.json, tsc --strict, bundle to example_server/web/app/
 ```
 
 The bundle `app.js` is committed so the server serves the page without Node.
-It runs on the same origin as the API, so no CORS is needed. It does not use
-SSE or WebSockets: `EventSource` cannot send an `Authorization` header, and
-generated OpenAPI clients do not cover streams.
+It runs on the same origin as the API, so no CORS is needed. The server
+serves it at `/app` with `no-cache`, so a rebuilt bundle shows up on reload.
+
+Generated OpenAPI clients do not cover streams, so the page also has
+`src/rest_streams.ts`, a small typed helper you can copy:
+
+```ts
+// SSE over fetch (EventSource cannot send an Authorization header).
+for await (const { data } of readEvents<TaskEvent>('/api/v1/live/events', {
+  query: { projectId }, token, signal,
+})) { /* data.task … */ }
+
+// WebSocket with first-message auth; close codes in RestCloseCode.
+const chat = RestSocket.open<ChatMessage, ChatMessage>('/api/v1/chat/join', {
+  query: { room: 'lobby' }, token, onMessage: (m) => { /* … */ },
+});
+chat.send({ text: 'Hi' });
+```
+
+The path and query params are checked against the generated `paths`. The
+item types are passed in, because OpenAPI 3.1 has nowhere standard to put
+them. A refused SSE stream throws `RestStreamError` with the problem body.
 
 ## Tests
 

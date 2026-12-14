@@ -17,6 +17,7 @@ class LiveRest extends RestEndpoint {
 
   /// `GET /api/v1/live/events?projectId=…` — streams a [TaskEvent] for each
   /// new task, optionally only for one project.
+  @Sse()
   Stream<TaskEvent> events(Session session, {UuidValue? projectId}) {
     return session.messages
         .createStream<TaskEvent>(channel)

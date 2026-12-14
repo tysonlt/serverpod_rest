@@ -45,10 +45,14 @@ class ItemsRest extends RestEndpoint {
   @RequireScopes([Scope('write')])
   Future<String> archive(Session session, {required UuidValue id}) async => '';
 
-  /// Server-Sent Events at `/changes`.
+  /// Server-Sent Events at `/live-changes`.
+  @Sse()
   Stream<String> liveChanges(Session session, {Size? size}) =>
       const Stream.empty();
 
-  /// WebSocket at `/chat`.
+  /// WebSocket at `/chat`, taking messages.
   Stream<String> chat(Session session, Stream<String> incoming) => incoming;
+
+  /// WebSocket at `/ticks`, sending only.
+  Stream<int> ticks(Session session) => const Stream.empty();
 }

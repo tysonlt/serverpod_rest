@@ -44,7 +44,7 @@
     <section id="project" hidden>
       <h2 id="project-title"></h2>
       <button id="check">Check for changes (If-None-Match)</button>
-      <h3>Tasks</h3>
+      <h3>Tasks <small>(new tasks also arrive live over Server-Sent Events)</small></h3>
       <ul id="tasks"></ul>
       <form id="task-form">
         <input id="task-title" placeholder="New task title" required>
@@ -54,6 +54,19 @@
           <option>high</option>
         </select>
         <button>Add task</button>
+      </form>
+    </section>
+
+    <section>
+      <h2>Chat (WebSocket)</h2>
+      <form id="chat-form">
+        <input id="chat-room" value="lobby" required>
+        <button id="chat-join">Join</button>
+      </form>
+      <ul id="chat-messages"></ul>
+      <form id="chat-send-form" hidden>
+        <input id="chat-text" placeholder="Message" required>
+        <button>Send</button>
       </form>
     </section>
 

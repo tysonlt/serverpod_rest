@@ -138,7 +138,7 @@ Map<String, Object?> _operation(RestResource resource, RestMethod method) {
             {'bearerAuth': scopes.whereType<String>().toList()},
           ]
         : <Object>[],
-    if (method.incomingTypeCode != null)
+    if (method.isWebSocket)
       'x-websocket': {
         'auth': 'First message: {"token": "<bearer token>"}.',
         'incoming': ?method.incomingSchema,
@@ -182,7 +182,7 @@ Map<String, Object?>? _requestBody(RestMethod method) {
 /// The success responses of [method].
 Map<String, Object?> _success(RestMethod method) {
   final result = method.resultSchema;
-  if (method.incomingTypeCode != null) {
+  if (method.isWebSocket) {
     return {
       '101': {'description': 'Switched to a WebSocket; see x-websocket.'},
     };

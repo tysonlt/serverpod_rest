@@ -24,7 +24,7 @@ function createClient(clientOptions) {
   async function coreFetch(schemaPath, fetchOptions) {
     const {
       baseUrl: localBaseUrl,
-      fetch = baseFetch,
+      fetch: fetch2 = baseFetch,
       Request = CustomRequest,
       headers,
       params = {},
@@ -91,7 +91,7 @@ function createClient(clientOptions) {
       id = randomID();
       options = Object.freeze({
         baseUrl: finalBaseUrl,
-        fetch,
+        fetch: fetch2,
         parseAs,
         querySerializer,
         bodySerializer,
@@ -121,7 +121,7 @@ function createClient(clientOptions) {
     }
     if (!response) {
       try {
-        response = await fetch(request, requestInitExt);
+        response = await fetch2(request, requestInitExt);
       } catch (error2) {
         let errorAfterMiddleware = error2;
         if (finalMiddlewares.length) {
@@ -474,17 +474,140 @@ function removeTrailingSlash(url) {
   return url;
 }
 
+// src/rest_streams.ts
+var RestCloseCode = {
+  normal: 1e3,
+  badRequest: 4400,
+  unauthenticated: 4401,
+  forbidden: 4403,
+  unsupportedData: 4415,
+  internalError: 4500
+};
+var RestStreamError = class extends Error {
+  /** Creates the error for HTTP [status] and the server's [problem]. */
+  constructor(status, problem) {
+    super(problem?.detail ?? problem?.title ?? `HTTP ${status}`);
+    this.status = status;
+    this.problem = problem;
+  }
+  status;
+  problem;
+};
+function streamUrl(path, query) {
+  const url = new URL(path, location.origin);
+  for (const [key, value] of Object.entries(query ?? {})) {
+    if (value !== void 0 && value !== null) {
+      url.searchParams.set(key, String(value));
+    }
+  }
+  return url;
+}
+async function* readEvents(path, options = {}) {
+  const response = await fetch(streamUrl(path, options.query ?? void 0), {
+    headers: {
+      Accept: "text/event-stream",
+      ...options.token ? { Authorization: `Bearer ${options.token}` } : {}
+    },
+    signal: options.signal
+  });
+  if (!response.ok || !response.body) {
+    const problem = await response.json().catch(() => void 0);
+    throw new RestStreamError(response.status, problem);
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      buffer += value.replaceAll("\r\n", "\n");
+      let end;
+      while ((end = buffer.indexOf("\n\n")) >= 0) {
+        const block = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const event = parseEvent(block);
+        if (event) yield event;
+      }
+    }
+  } catch (error) {
+    if (options.signal?.aborted) return;
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
+function parseEvent(block) {
+  let event = "message";
+  const data = [];
+  for (const line of block.split("\n")) {
+    if (line.startsWith(":")) continue;
+    const colon = line.indexOf(":");
+    const field = colon < 0 ? line : line.slice(0, colon);
+    const value = colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, "");
+    if (field === "event") event = value;
+    if (field === "data") data.push(value);
+  }
+  return data.length ? { event, data: JSON.parse(data.join("\n")) } : null;
+}
+var RestSocket = class _RestSocket {
+  /** Resolves with the close code and reason once the socket has closed. */
+  closed;
+  socket;
+  pending = [];
+  /**
+   * Opens a socket to [path] with [query], authenticating with [token]
+   * (none for public routes), and calls [onMessage] for each message.
+   */
+  constructor(path, options) {
+    const url = streamUrl(path, options.query);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    this.socket = new WebSocket(url);
+    this.socket.onopen = () => {
+      this.socket.send(JSON.stringify({ token: options.token ?? null }));
+      for (const message of this.pending.splice(0)) this.send(message);
+    };
+    this.socket.onmessage = (event) => options.onMessage(JSON.parse(event.data));
+    this.closed = new Promise((resolve) => {
+      this.socket.onclose = (event) => resolve({ code: event.code, reason: event.reason });
+    });
+  }
+  /** Opens a typed socket to [path], with its query params checked. */
+  static open(path, options) {
+    return new _RestSocket(path, {
+      ...options,
+      query: options.query ?? void 0
+    });
+  }
+  /** Sends [message], or queues it until the socket has opened. */
+  send(message) {
+    if (this.socket.readyState === WebSocket.CONNECTING) {
+      this.pending.push(message);
+    } else {
+      this.socket.send(JSON.stringify(message));
+    }
+  }
+  /** Closes the socket normally. */
+  close() {
+    this.socket.close(RestCloseCode.normal);
+  }
+};
+
 // src/main.ts
 var api = createClient({ baseUrl: location.origin });
 var auth = {
   onRequest({ request }) {
-    const token = element("token").value;
-    if (token) request.headers.set("Authorization", `Bearer ${token}`);
+    const value = token();
+    if (value) request.headers.set("Authorization", `Bearer ${value}`);
     return request;
   }
 };
 api.use(auth);
 var selected = null;
+var stopEvents = null;
+var chat = null;
+function token() {
+  return element("token").value || void 0;
+}
 function element(id) {
   return document.getElementById(id);
 }
@@ -533,6 +656,27 @@ async function selectProject(id) {
   element("project-title").textContent = `${data.name} (ETag ${selected.etag})`;
   element("project").hidden = false;
   await loadTasks();
+  void followEvents(id);
+}
+async function followEvents(id) {
+  stopEvents?.abort();
+  const controller = new AbortController();
+  stopEvents = controller;
+  try {
+    for await (const { event, data } of readEvents(
+      "/api/v1/live/events",
+      { query: { projectId: id }, token: token(), signal: controller.signal }
+    )) {
+      log(`Live ${event}: task "${data.task.title}" [${data.task.priority}]`);
+      await loadTasks();
+    }
+  } catch (error) {
+    if (error instanceof RestStreamError) {
+      logProblem("Following live events", error.problem);
+    } else {
+      log(`Live events stopped: ${error}`);
+    }
+  }
 }
 async function checkForChanges() {
   if (!selected) return;
@@ -574,7 +718,41 @@ async function createTask(event) {
   title.value = "";
   await loadTasks();
 }
+function toggleChat(event) {
+  event.preventDefault();
+  if (chat) return chat.close();
+  const room = element("chat-room").value;
+  const socket = RestSocket.open(
+    "/api/v1/chat/join",
+    {
+      query: { room },
+      token: token(),
+      onMessage: (message) => {
+        const item = document.createElement("li");
+        item.textContent = `${message.sender ?? "?"}: ${message.text}`;
+        element("chat-messages").append(item);
+      }
+    }
+  );
+  chat = socket;
+  element("chat-join").textContent = "Leave";
+  element("chat-send-form").hidden = false;
+  void socket.closed.then(({ code, reason }) => {
+    log(`Chat closed: ${code}${reason ? ` (${reason})` : ""}`);
+    chat = null;
+    element("chat-join").textContent = "Join";
+    element("chat-send-form").hidden = true;
+  });
+}
+function sendChat(event) {
+  event.preventDefault();
+  const input = element("chat-text");
+  chat?.send({ text: input.value });
+  input.value = "";
+}
 element("project-form").onsubmit = createProject;
+element("chat-form").onsubmit = toggleChat;
+element("chat-send-form").onsubmit = sendChat;
 element("task-form").onsubmit = createTask;
 element("check").onclick = checkForChanges;
 element("token").onchange = loadProjects;

@@ -46,6 +46,7 @@ void main() {
         'POST /v1/items/:p2/archive',
         'GET /v1/items/live-changes',
         'GET /v1/items/chat',
+        'GET /v1/items/ticks',
         'GET /v1/items/:p2/notes',
       ]);
     });
@@ -78,10 +79,15 @@ void main() {
       expect(source, contains("methodScopes: {Scope('write')}"));
     });
 
-    test('serves Stream methods as SSE or WebSocket', () {
+    test('serves Stream methods as WebSockets, or SSE with @Sse', () {
+      expect(source, contains('v1Items.liveChanges(s,'));
       expect(source, contains('runSse('));
       expect(source, contains('runWebSocket<String>('));
       expect(source, contains('v1Items.chat(s, incoming)'));
+      expect(source, contains('runWebSocket<Never>('));
+      expect(source, contains('receivesMessages: false'));
+      expect(source, contains('v1Items.ticks(s)'));
+      expect('runSse('.allMatches(source), hasLength(1));
     });
   });
 
@@ -116,6 +122,7 @@ void main() {
         'POST /api/v1/items/{id}/archive',
         'GET /api/v1/items/live-changes',
         'GET /api/v1/items/chat',
+        'GET /api/v1/items/ticks',
         'GET /api/v1/items/{itemId}/notes',
       ]);
     });
@@ -195,6 +202,11 @@ void main() {
       final chat = op('get', '/api/v1/items/chat');
       expect(chat['responses'], contains('101'));
       expect(chat['x-websocket']['incoming'], {'type': 'string'});
+      final ticks = op('get', '/api/v1/items/ticks');
+      expect(ticks['responses'], contains('101'));
+      expect(ticks['x-websocket'], isNot(contains('incoming')));
+      final sse = op('get', '/api/v1/items/live-changes');
+      expect(sse['responses']['200']['content'], contains('text/event-stream'));
     });
   });
 
@@ -243,7 +255,9 @@ void main() {
           ),
         ),
       );
-      expect(errors, hasLength(11));
+      expectError('notAStream', 'only a Stream method can be @Sse');
+      expectError('talk', 'an @Sse method cannot take incoming messages');
+      expect(errors, hasLength(13));
     });
   });
 

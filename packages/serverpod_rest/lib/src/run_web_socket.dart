@@ -60,6 +60,10 @@ abstract final class RestCloseCode {
 /// stream emits is sent as one JSON text message, encoded like [runRest]
 /// responses. Failures close the socket with a [RestCloseCode].
 ///
+/// A method that takes no messages is served with `In` set to `Never` and
+/// [receivesMessages] false; any message after the first then closes the
+/// socket with [RestCloseCode.badRequest].
+///
 /// Invalid path or query params close the socket with
 /// [RestCloseCode.badRequest] once the client has authenticated. Any `Origin`
 /// is accepted, because authentication never relies on cookies.
@@ -68,6 +72,7 @@ Future<Result> runWebSocket<In>(
   Request request, {
   required RestEndpoint endpoint,
   Set<Scope> methodScopes = const {},
+  bool receivesMessages = true,
   required Stream<Object> Function(
     Session socketSession,
     RestRequest rest,
@@ -89,6 +94,7 @@ Future<Result> runWebSocket<In>(
       path: request.url.path,
       endpoint: endpoint,
       methodScopes: methodScopes,
+      receivesMessages: receivesMessages,
       rest: rest,
       open: open,
     ).serve(),
@@ -111,6 +117,9 @@ class _RestWebSocket<In> {
 
   /// Extra scopes from the method's `@RequireScopes`.
   final Set<Scope> methodScopes;
+
+  /// Whether the method takes messages after the first; see [runWebSocket].
+  final bool receivesMessages;
 
   /// The upgrade request's path and query params.
   final RestRequest rest;
@@ -137,6 +146,7 @@ class _RestWebSocket<In> {
     required this.path,
     required this.endpoint,
     required this.methodScopes,
+    required this.receivesMessages,
     required this.rest,
     required this.open,
   });
@@ -228,6 +238,10 @@ class _RestWebSocket<In> {
 
   /// Decodes a later message as [In] and passes it to the method.
   void _receive(String text) {
+    if (!receivesMessages) {
+      _close(RestCloseCode.badRequest, 'This socket takes no messages.');
+      return;
+    }
     final In value;
     try {
       value = server.serializationManager.deserialize<In>(jsonDecode(text));

@@ -31,6 +31,15 @@ class BrokenRest extends RestEndpoint {
   @Post('/feed')
   Stream<String> feed(Session session) => const Stream.empty();
 
+  /// @Sse on a method that is not a Stream.
+  @Get('/not-a-stream')
+  @Sse()
+  Future<String> notAStream(Session session) async => '';
+
+  /// @Sse on a method that takes incoming messages.
+  @Sse()
+  Stream<String> talk(Session session, Stream<String> incoming) => incoming;
+
   /// Neither a Future nor a Stream.
   String replace(Session session, {required UuidValue id}) => '';
 

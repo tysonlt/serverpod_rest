@@ -15,12 +15,22 @@ abstract class RestRoute {
 /// Maps a method to `GET <resource><path>`.
 ///
 /// Methods returning a `Stream` need no annotation: they are served at
-/// `GET <resource>/<method-name>`, as Server-Sent Events, or as a WebSocket
-/// when they also take a positional `Stream<In>` after their `Session`
-/// (see `runWebSocket`). Use `@Get` only to serve one at another path.
+/// `GET <resource>/<method-name>` as a WebSocket, or as Server-Sent Events
+/// with [Sse]. Use `@Get` only to serve one at another path.
 class Get extends RestRoute {
   /// Creates a GET route annotation.
   const Get([super.path = '/']);
+}
+
+/// Serves a `Stream` method as Server-Sent Events instead of a WebSocket.
+///
+/// SSE is one-way (server to client) and plain HTTP, so it works through
+/// proxies that block WebSockets and needs no first-message auth: the client
+/// sends its `Authorization` header like any other request. A method with an
+/// incoming `Stream<In>` parameter cannot use it.
+class Sse {
+  /// Creates an SSE annotation.
+  const Sse();
 }
 
 /// Maps a method to `POST <resource><path>`.
