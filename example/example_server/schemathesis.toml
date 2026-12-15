@@ -1,0 +1,16 @@
+# Schemathesis run against the dev server (see the README, "Fuzzing the API").
+# Run from this folder, with the server up:
+#   uvx schemathesis run http://localhost:8182/api/openapi.json
+
+# A dev token with every scope (see lib/src/auth/test_auth.dart).
+headers = { Authorization = "Bearer writer" }
+
+[phases.coverage]
+# Relic answers 400 to methods it does not know, such as QUERY, before any
+# route sees the request; probe only the standard ones.
+unexpected-methods = ["get", "put", "post", "delete", "patch", "options", "trace"]
+
+# Server-Sent Events and WebSockets are not request/response operations.
+[[operations]]
+include-path-regex = "/(live|chat)/"
+enabled = false

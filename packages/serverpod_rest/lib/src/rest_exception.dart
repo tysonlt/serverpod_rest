@@ -1,7 +1,9 @@
+import 'rest_schema.dart';
+
 /// Ends a REST call with a specific HTTP [statusCode] and [message].
 ///
 /// Sent as an RFC 9457 problem (`application/problem+json`): [message] is its
-/// `detail` and [param] its `param` member.
+/// `detail`, [param] its `param` member and [errors] its `errors` member.
 class RestException implements Exception {
   /// HTTP status code to return, e.g. 404.
   final int statusCode;
@@ -12,12 +14,24 @@ class RestException implements Exception {
   /// The Dart parameter that was missing or invalid, if any.
   final String? param;
 
-  /// Creates an exception that becomes a [statusCode] response.
-  const RestException(this.statusCode, this.message, {this.param});
+  /// Where a request body does not match its schema, if that is the problem.
+  final List<RestFieldError> errors;
 
-  /// A 400 Bad Request with [message], optionally naming the bad [param].
-  const RestException.badRequest(String message, {String? param})
-    : this(400, message, param: param);
+  /// Creates an exception that becomes a [statusCode] response.
+  const RestException(
+    this.statusCode,
+    this.message, {
+    this.param,
+    this.errors = const [],
+  });
+
+  /// A 400 Bad Request with [message], optionally naming the bad [param] or
+  /// listing body [errors].
+  const RestException.badRequest(
+    String message, {
+    String? param,
+    List<RestFieldError> errors = const [],
+  }) : this(400, message, param: param, errors: errors);
 
   /// A 404 Not Found with [message].
   const RestException.notFound(String message) : this(404, message);

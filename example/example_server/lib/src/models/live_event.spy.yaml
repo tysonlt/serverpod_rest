@@ -1,0 +1,5 @@
+### Common fields of every live event.
+class: LiveEvent
+fields:
+  ### When the event happened.
+  occurredAt: DateTime

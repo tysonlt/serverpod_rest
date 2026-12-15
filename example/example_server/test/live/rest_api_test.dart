@@ -66,6 +66,7 @@ void _expectProblem(
   required String title,
   String? detail,
   String? param,
+  List<Map<String, String>>? errors,
 }) {
   expect(reply.status, status);
   expect(reply.type, 'application/problem+json');
@@ -75,6 +76,7 @@ void _expectProblem(
     'status': status,
     'detail': ?detail,
     'param': ?param,
+    'errors': ?errors,
   });
 }
 
@@ -179,12 +181,12 @@ void main() {
         token: 'writer',
         body: {'name': 'Too late'},
       );
-      expect(renameArchived.status, 400);
+      expect(renameArchived.status, 409);
       expect(renameArchived.type, 'application/problem+json');
       expect(_json(renameArchived), {
         'type': 'about:blank',
-        'title': 'Bad Request',
-        'status': 400,
+        'title': 'Conflict',
+        'status': 409,
         'exception': 'ProjectArchivedException',
         'data': {'projectId': projectId},
       });
@@ -324,12 +326,19 @@ void main() {
           'POST',
           '/projects/$projectId/tasks',
           token: 'writer',
-          body: {'priority': 'high'},
+          body: {'priority': 'urgent', 'dueAt': 'soon'},
         ),
         400,
         title: 'Bad Request',
-        detail: 'Missing required parameter "title".',
-        param: 'title',
+        detail: 'Request body does not match its schema.',
+        errors: [
+          {'pointer': '#/title', 'detail': 'Required.'},
+          {
+            'pointer': '#/priority',
+            'detail': 'Must be one of: low, normal, high.',
+          },
+          {'pointer': '#/dueAt', 'detail': 'Must be a date-time.'},
+        ],
       );
       _expectProblem(
         await _call('POST', '/projects', token: 'writer', body: '{nope'),
@@ -420,7 +429,12 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
 
       a.ws.add(jsonEncode({'text': 'hi'}));
-      const expected = {'text': 'hi', 'sender': 'writer'};
+      // The server sets sender, and sentAt under its JSON key sent_at.
+      final expected = {
+        'text': 'hi',
+        'sender': 'writer',
+        'sent_at': isA<String>(),
+      };
       await _eventually(() => a.received.isNotEmpty && b.received.isNotEmpty);
       expect(a.received, [expected]);
       expect(b.received, [expected]);
@@ -443,6 +457,17 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
       socket.ws.add(jsonEncode({'nope': 1}));
       expect(await socket.closed(), 4400);
+    });
+
+    test('closes a send-only socket with 4400 on any message', () async {
+      final socket = await _Socket.open(
+        '/live/feed',
+        auth: {'token': 'reader'},
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      socket.ws.add(jsonEncode({'hello': 1}));
+      expect(await socket.closed(), 4400);
+      expect(socket.ws.closeReason, 'This socket takes no messages.');
     });
 
     test('closes with 4415 for a binary message', () async {

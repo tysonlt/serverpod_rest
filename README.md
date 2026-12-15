@@ -5,8 +5,12 @@ An experiment in adding **REST resources** to [Serverpod](https://serverpod.dev)
 classes, served by the same Serverpod process with its sessions, auth and
 serialization, and **kept out of the generated Dart client**.
 
+> **Status: experiment.** Not published to pub.dev, and the API may change
+> with feedback from the Serverpod maintainers.
+
 The aim is to find out whether this is generic enough to propose upstream.
 Design notes, decisions and status live in [`docs/plan.md`](docs/plan.md).
+Licensed under [BSD-3-Clause](LICENSE).
 
 ## Contents
 
@@ -24,6 +28,7 @@ Design notes, decisions and status live in [`docs/plan.md`](docs/plan.md).
 - [Generator](#generator)
 - [OpenAPI](#openapi)
 - [Tests](#tests)
+  - [Fuzzing the API](#fuzzing-the-api)
 - [Findings for an upstream discussion](#findings-for-an-upstream-discussion)
 
 ## Packages
@@ -129,11 +134,17 @@ Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem,
  "detail": "Invalid value for \"id\".", "param": "id"}
 ```
 
+- A JSON body is checked against its schema in the OpenAPI description
+  (below) before any argument is decoded. A mismatch is a 400 that lists
+  every bad field as a JSON Pointer:
+  `{…, "detail": "Request body does not match its schema.", "errors": [{"pointer": "#/title", "detail": "Required."}, {"pointer": "#/priority", "detail": "Must be one of: low, normal, high."}]}`.
+  Unknown properties are allowed, as the schema does not forbid them.
 - `RestException(status, message, param: …)` (or `RestException.badRequest` /
   `.notFound`) sends any status, with `message` as `detail`.
-- A Serverpod exception (`exception:` in a `.spy.yaml`) is a 400 with its
+- A Serverpod exception (`exception:` in a `.spy.yaml`) is a 409 Conflict with its
   class as `exception` and its fields as `data`, e.g.
-  `{"type": "about:blank", "title": "Bad Request", "status": 400, "exception": "ProjectArchivedException", "data": {"projectId": "…"}}`.
+  `{"type": "about:blank", "title": "Conflict", "status": 409, "exception": "ProjectArchivedException", "data": {"projectId": "…"}}`.
+  The request was valid; the method refused it.
 - 401 and 403 have `detail` "Not authenticated." / "Insufficient access.".
 - Anything else is a 500 with no detail, logged on the session.
 
@@ -234,7 +245,8 @@ Stream<TaskEvent> events(Session session, {UuidValue? projectId}) => ...;
 dart run serverpod_rest_generator [--directory <server dir>] [--output <file>] [--openapi <file>]
 ```
 
-It uses `package:analyzer` like `serverpod_cli` and writes one formatted
+It uses `package:analyzer` like `serverpod_cli`, reads the models with
+`serverpod_cli`'s own model analyzer, and writes one formatted
 file with `registerApiRoutes(Serverpod pod, {bool serveDocs = false})`. Call
 that in `server.dart` before `pod.start()`. Problems are reported as `file:line: Class.method: …`;
 the generator then exits with 1 and writes nothing. Examples: a public method
@@ -251,9 +263,16 @@ The generator also writes an OpenAPI 3.1 description,
   (`/api/v1/projects/{projectId}/tasks/{id}`). The `operationId` combines the
   resource path and the method name (`v1ProjectsTasksCreate`). Summaries and
   descriptions come from the methods' `///` comments.
-- Schemas for models and enums are taken from the generated Dart classes and
-  their `.spy.yaml` files. `serverOnly` fields are left out. A field is
-  required when it is not nullable and has no default.
+- Schemas for models and enums combine the generated Dart classes (field
+  types, docs) with the model definitions from `serverpod_cli`'s model
+  analyzer, the one `serverpod generate` uses. That covers module models,
+  inherited (`extends:`) fields and `jsonKey=` names. Fields that are not
+  `scope=all` are left out. A field is required when it is not nullable and
+  has no default. A nullable field also allows `null`.
+- Date-times and UUIDs carry a `pattern` as well as a `format`, because JSON
+  Schema treats `format` as a hint. The date-time pattern takes only what Dart
+  parses (upper-case `T`, real month, day, time and offset ranges).
+- Operations with a path param document a 404.
 - Every error response is described as an RFC 9457 problem.
 - `bearerAuth` security on operations that need a login or scopes. The scope
   names are listed as roles. They are read from `requireLogin` /
@@ -266,8 +285,8 @@ The generator also writes an OpenAPI 3.1 description,
 - Types it cannot describe (e.g. `ByteData`) are allowed any value, and the
   generator prints a warning.
 
-The description is also embedded in `api_routes.dart`.
-`registerApiRoutes(pod, serveDocs: true)` serves it at `/api/openapi.json`,
+The description is also embedded in `api_routes.dart`. Routes check request
+bodies against it, and `registerApiRoutes(pod, serveDocs: true)` serves it at `/api/openapi.json`,
 plus an API reference page at `/api/docs`. Both are public, so the example
 turns them on only in development. The page loads
 [Scalar](https://github.com/scalar/scalar) from the jsDelivr CDN. A resource
@@ -309,10 +328,38 @@ them. A refused SSE stream throws `RestStreamError` with the problem body.
 ## Tests
 
 ```bash
+cd packages/serverpod_rest && dart test             # request body schema checks
 cd packages/serverpod_rest_generator && dart test   # routes, binding, OpenAPI, every error, example up to date
 cd example/example_server && dart test test/live    # end to end; needs `serverpod start`
 cd example/example_web && npm run build             # TypeScript client type-checks against the spec
 ```
+
+### Fuzzing the API
+
+[Schemathesis](https://schemathesis.readthedocs.io) reads the served
+description and sends generated requests, valid and invalid, checking each
+response against the spec. With the example server running:
+
+```bash
+cd example/example_server
+uvx schemathesis run http://localhost:8182/api/openapi.json
+```
+
+`schemathesis.toml` there sets a dev token with every scope, skips the
+stream routes, and only probes standard HTTP methods. It writes junk
+projects and tasks into the dev database.
+
+It found, and the generator or example now handles: undocumented 404s,
+`null` accepted for non-nullable fields, a 500 on a non-UTF-8 body,
+date-times that Dart rolls over (`2026-06-31`), a task list that answered
+200 for a deleted project, and a Serverpod exception on a valid request
+being a 400 (now 409). This remains:
+
+- **Database limits are 500s.** A string containing `\u0000` (Postgres logs
+  `insufficient data left in message`; its text type cannot hold NUL) and a
+  year-0000 date-time are valid JSON and valid RFC 3339, so the schema allows
+  them, but Postgres refuses to store them. Any code that writes such values
+  hits the same.
 
 ## Findings for an upstream discussion
 
@@ -346,6 +393,15 @@ cd example/example_web && npm run build             # TypeScript client type-che
   together with runtime changes (a restart was needed), and its code
   generation does not run this generator. Folding the analysis into
   `serverpod generate` is the natural next step, as is mounting on the API
-  server. Serverpod's own model analyzer would also give the OpenAPI schemas
-  exact semantics (this experiment reads `.spy.yaml` itself for server-only
-  fields, defaults and enum serialization).
+  server.
+- **Serverpod's model analyzer is usable, but only through internals.** The
+  generator depends on `serverpod_cli` and calls `GeneratorConfig.load`,
+  `ModelHelper.loadProjectYamlModelsFromDisk` and
+  `SerializableModelAnalyzer`. `ModelHelper`/`ModelSource` are not exported,
+  and `GeneratorConfig.load` reads a CLI global
+  (`CommandLineExperimentalFeatures.instance`) that must be initialised
+  first. A public "load this project's models" call would remove all three
+  implementation imports. It also needs a client package to exist, so the
+  test fixtures carry a stub one.
+- **Relic answers 400 to an unknown method** such as `QUERY`. RFC 9110 suggests
+  501; known but unrouted methods already get 405 with `Allow`.

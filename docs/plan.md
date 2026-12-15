@@ -94,7 +94,8 @@ emits `methodScopes: {Scope('write')}`.
     (status phrase), `status`, `detail`, plus extension `param` (Dart param
     name) for parameter errors
   - `RestException(status, message, param:)` → its status, `detail`, `param`
-  - `SerializableException` → 400 with `exception` (class name) and `data`
+  - `SerializableException` → 409 Conflict (was 400 until session 4) with
+    `exception` (class name) and `data`
     (fields, no `__className__`)
   - 401/403 → `detail` "Not authenticated." / "Insufficient access."
   - anything else → 500, no detail, `session.log`
@@ -234,6 +235,51 @@ routes (curl, 2026-12-14):
 
 Re-verified against the generated routes in session 2 (SSE excepted).
 
+## Status (2026-12-15, session 4)
+
+Done (uncommitted):
+- **Model schemas from Serverpod's analyzer.** `model_index.dart` now loads
+  models through `serverpod_cli` (`GeneratorConfig.load` →
+  `ModelHelper.loadProjectYamlModelsFromDisk` →
+  `SerializableModelAnalyzer.extractModelDefinition` +
+  `resolveModelDependencies`). Our own `.spy.yaml` parser is gone. Schemas
+  now include inherited fields, use `jsonKey=` names, skip `scope=none`, and
+  cover module models. Needs two implementation imports and a CLI global
+  (see feature request 5). Test fixtures got a stub `pubspec.yaml`,
+  `config/generator.yaml` and client pubspec, which `GeneratorConfig.load`
+  requires. Example models gained `LiveEvent` (parent of `TaskEvent`,
+  `occurredAt`) and `ChatMessage.sentAt` (`jsonKey=sent_at`).
+- **Nullability in schemas.** Nullable properties, list items, map values
+  and body fields are `type: [X, "null"]` or `anyOf: [schema, {type: null}]`.
+  Parameters and results still express it by being optional.
+- **Request body validation.** `RestSpec` / `RestSchema`
+  (`serverpod_rest/lib/src/rest_schema.dart`) check a JSON body against the
+  embedded spec's schema before decoding. Generated routes pass
+  `bodySchema: spec.requestBody('<operationId>')`. Errors are a 400 with
+  RFC 9457 `errors: [{pointer, detail}]`, described in the spec's `Problem`
+  schema. A non-UTF-8 body is now a 400, not a 500. Unit tests in
+  `packages/serverpod_rest/test/`.
+- **Date-time and UUID patterns.** JSON Schema `format` is only a hint, so
+  both carry a `pattern`. Date-times are range-checked to what Dart parses
+  without rolling over, plus a calendar check in the runtime checker. Only
+  request bodies are checked: a `DateTime` query or path param still goes
+  straight to Dart's parser (open issue 6).
+- **404 documented** on every operation with a path param.
+- **Send-only WebSocket in the example** (`LiveRest.feed`), with a live test
+  for the 4400 close on any message.
+- **Schemathesis** (`example_server/schemathesis.toml`, see the README's
+  "Fuzzing the API"). Fixed what it found in our code, including a
+  Serverpod exception on a valid request being a 400: it is now 409
+  (decided by the user; documented on every non-stream operation). Not
+  fixed:
+  - database limits are 500s: `\u0000` in a string (Postgres logged
+    `insufficient data left in message`) and year 0000;
+  - Relic answers 400 to unknown methods like `QUERY` (ST204). Excluded via
+    `unexpected-methods` in the toml; feature request 9.
+
+Checks: `dart analyze` clean; generator tests 28, runtime tests 4, live
+tests 15 pass; `npm run build` passes; Redocly lint is valid (5 warnings).
+
 ## Status (2026-12-14, session 3)
 
 Done this session (items 1, 4 and 6 of the "what's left" list):
@@ -343,6 +389,11 @@ Not started (then): the generator — done in session 2.
    `name:`; the generator passes the Dart name.
 4. `RestRoutes.handleCall` is unreachable (throws `StateError`); fine for the
    prototype, but upstream wants a public way to inject a handler object.
+5. ~~Status of a Serverpod exception.~~ Decided (user, 2026-12-15): 409
+   Conflict, since the request was valid and the method refused it.
+6. **Query and path params are not schema-checked.** Only JSON bodies go
+   through `RestSchema`. A `DateTime` query param of `2026-06-31` still rolls
+   over to July 1 in Dart's parser. No example route has one yet.
 
 ## Next steps
 
@@ -350,7 +401,7 @@ OpenAPI (simplest version) is built; see "Status". Redocly lint
 (recommended rules, 2026-12-14): no structural errors; the one error
 (`no-empty-servers`) is fixed with a relative `servers: [{url: /}]`. Remaining
 warnings are accepted: no `license` (the app's choice), the WebSocket
-operation has only a 101, and `ChatMessage`/`TaskEvent` are referenced only
+operations (chat, feed) have only a 101, and `ChatMessage`/`TaskEvent` are referenced only
 from the `x-websocket`/`x-sse-item` extensions. TypeScript check
 (2026-12-14): `openapi-typescript` 7.13 generates types from the spec, and a
 usage file compiles under `tsc --strict`: `Project[]` list response, task
@@ -442,8 +493,8 @@ Tokens: `reader` (read), `writer` (read+write).
    selection?
 3. **Make the repo presentable:** it is already public at
    github.com/tysonlt/serverpod_rest.
-   - LICENSE added (BSD-3-Clause, like Relic and serverpod_serialization; note the core `serverpod` 4.2.0 package is SSPL v1, which covers using Serverpod itself, not this code. Ask maintainers which licence a contribution should carry). Still to do: a short
-     "Status: experiment" note at the top of the README.
+   - LICENSE added (BSD-3-Clause, like Relic and serverpod_serialization; note the core `serverpod` 4.2.0 package is SSPL v1, which covers using Serverpod itself, not this code. Ask maintainers which licence a contribution should carry). The README has a "Status: experiment"
+     note.
    - Add screenshots or a GIF of `/api/docs` and `/app` to the README.
    - Optional: a GitHub Actions workflow running `dart analyze` and the
      generator tests (the live tests need Postgres and `serverpod start`).
@@ -486,10 +537,13 @@ Tokens: `reader` (read), `writer` (read+write).
    Run extra generators, or a REST generator in core, in the same analysis
    pass and the same watch loop. Today hot reload did not pick up
    regenerated routes together with runtime changes.
-5. **Public model loading in `package:serverpod_cli/analyzer.dart`.** See
-   below: export `ModelSource`, `ModelHelper.loadProjectYamlModelsFromDisk`
-   and a resolved-model entry point (one call: config → validated
-   definitions).
+5. **Public model loading in `package:serverpod_cli/analyzer.dart`.** We
+   now use the CLI's analyzer through implementation imports of
+   `ModelHelper`/`ModelSource` and `CommandLineExperimentalFeatures`, which
+   `GeneratorConfig.load` reads as a CLI global and which must be
+   initialised first. Ask for one public call (server dir → resolved
+   definitions, modules included) with no CLI global state. Loading also
+   requires a client package, so the test fixtures carry stubs.
 6. **Mount REST on the API server** (port 8080) as well as the web server,
    with shared CORS handling (#1434).
 7. **Relic:**
@@ -499,6 +553,8 @@ Tokens: `reader` (read), `writer` (read+write).
      error).
 8. **Shared OpenAPI schema code.** If PR #6016 lands, a reusable "model →
    JSON Schema" function that REST, RPC and modules all use.
+9. **Relic: 501 for unknown methods.** `QUERY` and other unknown methods
+   get a 400 before routing (Schemathesis ST204); RFC 9110 suggests 501.
 
 ### Serverpod's model analyzer (looked at serverpod_cli 4.2.0)
 
@@ -518,13 +574,12 @@ Its `analyzer` constraint (`>=10 <14`) is compatible with ours.
 relation, and the resolved type. Per enum: `serialized` (byName / byIndex),
 `documentation`, and `properties` (enhanced enums).
 
-**What's missing.** `ModelSource`, `ModelHelper.loadProjectYamlModelsFromDisk`
-and `StatefulAnalyzer` (which resolves types across files and modules) live
-in `src/`. Using them would mean implementation imports, plus a dependency
-on the whole CLI package. Hence feature request 5.
+**What's missing.** `ModelSource` and `ModelHelper.loadProjectYamlModelsFromDisk`
+live in `src/`. We use them through implementation imports (session 4),
+with a dependency on the whole CLI package. Hence feature request 5.
 
-**Gaps it exposes in our own `.spy.yaml` reader (`model_index.dart` /
-`json_schema.dart`):**
+**Gaps it exposed in our old `.spy.yaml` reader (all fixed in session 4 by
+switching to the CLI's analyzer):**
 - `scope=none` fields are not skipped. They are never serialized, but the
   spec lists them.
 - Inherited fields (`extends:` models) are missing. `_model` reads only the
@@ -534,5 +589,6 @@ on the whole CLI package. Hence feature request 5.
 - `isRequired` on nullable fields is ignored. This is probably right for
   JSON, since the value may still be null.
 
-**Fix options:** small fixes in our reader for the first two now. Or adopt
-the CLI's analyzer once it is publicly loadable, which also covers modules.
+`scope=none` is skipped by code (`scope != all`) but has no test case: a
+`scope=none` field needs a table column, so an example would need a
+migration.

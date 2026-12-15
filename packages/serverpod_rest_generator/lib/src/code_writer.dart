@@ -1,10 +1,12 @@
 import 'model.dart';
+import 'openapi_writer.dart';
 
 /// Writes the Dart source of the generated routes file for [resources].
 ///
 /// [typeImports] are the extra (unprefixed) imports the parameter types need.
 /// [openApiJson] is embedded so `registerApiRoutes(pod, serveDocs: true)` can
-/// serve it without reading files at runtime. The result is unformatted; run
+/// serve it without reading files at runtime, and so routes can check request
+/// bodies against its schemas. The result is unformatted; run
 /// `dart format` on it.
 String writeRoutesFile(
   List<RestResource> resources,
@@ -50,6 +52,8 @@ String writeRoutesFile(
       '${resource.prefix}.${resource.className}();',
     );
   }
+  final anyBody = resources.any((r) => r.methods.any(takesBody));
+  if (anyBody) out.writeln('final spec = RestSpec(_openApiJson);');
   out
     ..writeln()
     ..writeln('pod.webServer.addRoute(')
@@ -109,6 +113,7 @@ void _writeEntry(StringBuffer out, RestResource resource, RestMethod method) {
       '(session, request) => runRest(session, request, '
       'endpoint: $target, $scopes '
       'readBody: ${method.verb.hasBody}, '
+      '${takesBody(method) ? 'bodySchema: spec.requestBody(${_string(operationId(resource, method))}), ' : ''}'
       'successStatus: ${method.successStatus}, '
       'call: $callback,),',
     );

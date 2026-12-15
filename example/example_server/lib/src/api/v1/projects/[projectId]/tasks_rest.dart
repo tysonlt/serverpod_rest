@@ -16,12 +16,14 @@ class TasksRest extends RestEndpoint {
   @override
   Set<Scope> get requiredScopes => {ExampleScopes.read};
 
-  /// `GET …/tasks?priority=high` — the project's tasks, optionally by priority.
+  /// `GET …/tasks?priority=high` — the project's tasks, optionally by
+  /// priority; 404 when there is no such project.
   Future<List<Task>> list(
     Session session, {
     required UuidValue projectId,
     TaskPriority? priority,
-  }) {
+  }) async {
+    await _project(session, projectId);
     return Task.db.find(
       session,
       where: (t) =>
@@ -57,10 +59,7 @@ class TasksRest extends RestEndpoint {
     TaskPriority? priority,
     DateTime? dueAt,
   }) async {
-    final project = await Project.db.findById(session, projectId);
-    if (project == null) {
-      throw RestException.notFound('Project $projectId not found.');
-    }
+    await _project(session, projectId);
     final task = await Task.db.insertRow(
       session,
       Task(
@@ -72,8 +71,17 @@ class TasksRest extends RestEndpoint {
     );
     await session.messages.postMessage(
       LiveRest.channel,
-      TaskEvent(task: task),
+      TaskEvent(occurredAt: DateTime.now(), task: task),
     );
     return task;
+  }
+
+  /// The project [projectId], or a 404.
+  Future<Project> _project(Session session, UuidValue projectId) async {
+    final project = await Project.db.findById(session, projectId);
+    if (project == null) {
+      throw RestException.notFound('Project $projectId not found.');
+    }
+    return project;
   }
 }

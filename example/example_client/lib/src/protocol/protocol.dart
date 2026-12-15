@@ -14,6 +14,7 @@
 import 'package:serverpod_client/serverpod_client.dart' as _isc;
 import 'chat_message.dart' as _ivuncx2e;
 import 'greetings/greeting.dart' as _izw8z7ou;
+import 'live_event.dart' as _i47x1vkc;
 import 'project.dart' as _ifiazq2p;
 import 'project_archived_exception.dart' as _isx8jlxc;
 import 'task.dart' as _iwn6t6fs;
@@ -21,10 +22,11 @@ import 'task_event.dart' as _io0tje1k;
 import 'task_priority.dart' as _ifg2vma4;
 export 'chat_message.dart';
 export 'greetings/greeting.dart';
+export 'task_event.dart';
+export 'live_event.dart';
 export 'project.dart';
 export 'project_archived_exception.dart';
 export 'task.dart';
-export 'task_event.dart';
 export 'task_priority.dart';
 export 'client.dart';
 
@@ -43,27 +45,30 @@ class Protocol extends _isc.SerializationManager
         types: const [
           _isc.getType<_ivuncx2e.ChatMessage>,
           _isc.getType<_izw8z7ou.Greeting>,
+          _isc.getType<_io0tje1k.TaskEvent>,
+          _isc.getType<_i47x1vkc.LiveEvent>,
           _isc.getType<_ifiazq2p.Project>,
           _isc.getType<_isx8jlxc.ProjectArchivedException>,
           _isc.getType<_iwn6t6fs.Task>,
-          _isc.getType<_io0tje1k.TaskEvent>,
           _isc.getType<_ifg2vma4.TaskPriority>,
           _isc.getType<_ivuncx2e.ChatMessage?>,
           _isc.getType<_izw8z7ou.Greeting?>,
+          _isc.getType<_io0tje1k.TaskEvent?>,
+          _isc.getType<_i47x1vkc.LiveEvent?>,
           _isc.getType<_ifiazq2p.Project?>,
           _isc.getType<_isx8jlxc.ProjectArchivedException?>,
           _isc.getType<_iwn6t6fs.Task?>,
-          _isc.getType<_io0tje1k.TaskEvent?>,
           _isc.getType<_ifg2vma4.TaskPriority?>,
         ],
         modules: const [],
         classNames: const [
           'ChatMessage',
           'Greeting',
+          'TaskEvent',
+          'LiveEvent',
           'Project',
           'ProjectArchivedException',
           'Task',
-          'TaskEvent',
           'TaskPriority',
         ],
       );
@@ -98,6 +103,12 @@ class Protocol extends _isc.SerializationManager
     if (t == _izw8z7ou.Greeting) {
       return _izw8z7ou.Greeting.fromJson(data) as T;
     }
+    if (t == _io0tje1k.TaskEvent) {
+      return _io0tje1k.TaskEvent.fromJson(data) as T;
+    }
+    if (t == _i47x1vkc.LiveEvent) {
+      return _i47x1vkc.LiveEvent.fromJson(data) as T;
+    }
     if (t == _ifiazq2p.Project) {
       return _ifiazq2p.Project.fromJson(data) as T;
     }
@@ -107,9 +118,6 @@ class Protocol extends _isc.SerializationManager
     if (t == _iwn6t6fs.Task) {
       return _iwn6t6fs.Task.fromJson(data) as T;
     }
-    if (t == _io0tje1k.TaskEvent) {
-      return _io0tje1k.TaskEvent.fromJson(data) as T;
-    }
     if (t == _ifg2vma4.TaskPriority) {
       return _ifg2vma4.TaskPriority.fromJson(data) as T;
     }
@@ -118,6 +126,12 @@ class Protocol extends _isc.SerializationManager
     }
     if (t == _isc.getType<_izw8z7ou.Greeting?>()) {
       return (data != null ? _izw8z7ou.Greeting.fromJson(data) : null) as T;
+    }
+    if (t == _isc.getType<_io0tje1k.TaskEvent?>()) {
+      return (data != null ? _io0tje1k.TaskEvent.fromJson(data) : null) as T;
+    }
+    if (t == _isc.getType<_i47x1vkc.LiveEvent?>()) {
+      return (data != null ? _i47x1vkc.LiveEvent.fromJson(data) : null) as T;
     }
     if (t == _isc.getType<_ifiazq2p.Project?>()) {
       return (data != null ? _ifiazq2p.Project.fromJson(data) : null) as T;
@@ -131,9 +145,6 @@ class Protocol extends _isc.SerializationManager
     if (t == _isc.getType<_iwn6t6fs.Task?>()) {
       return (data != null ? _iwn6t6fs.Task.fromJson(data) : null) as T;
     }
-    if (t == _isc.getType<_io0tje1k.TaskEvent?>()) {
-      return (data != null ? _io0tje1k.TaskEvent.fromJson(data) : null) as T;
-    }
     if (t == _isc.getType<_ifg2vma4.TaskPriority?>()) {
       return (data != null ? _ifg2vma4.TaskPriority.fromJson(data) : null) as T;
     }
@@ -144,10 +155,11 @@ class Protocol extends _isc.SerializationManager
     return switch (type) {
       _ivuncx2e.ChatMessage => 'ChatMessage',
       _izw8z7ou.Greeting => 'Greeting',
+      _io0tje1k.TaskEvent => 'TaskEvent',
+      _i47x1vkc.LiveEvent => 'LiveEvent',
       _ifiazq2p.Project => 'Project',
       _isx8jlxc.ProjectArchivedException => 'ProjectArchivedException',
       _iwn6t6fs.Task => 'Task',
-      _io0tje1k.TaskEvent => 'TaskEvent',
       _ifg2vma4.TaskPriority => 'TaskPriority',
       _ => null,
     };
@@ -167,14 +179,16 @@ class Protocol extends _isc.SerializationManager
         return 'ChatMessage';
       case _izw8z7ou.Greeting():
         return 'Greeting';
+      case _io0tje1k.TaskEvent():
+        return 'TaskEvent';
+      case _i47x1vkc.LiveEvent():
+        return 'LiveEvent';
       case _ifiazq2p.Project():
         return 'Project';
       case _isx8jlxc.ProjectArchivedException():
         return 'ProjectArchivedException';
       case _iwn6t6fs.Task():
         return 'Task';
-      case _io0tje1k.TaskEvent():
-        return 'TaskEvent';
       case _ifg2vma4.TaskPriority():
         return 'TaskPriority';
     }
@@ -193,6 +207,12 @@ class Protocol extends _isc.SerializationManager
     if (dataClassName == 'Greeting') {
       return deserialize<_izw8z7ou.Greeting>(data['data']);
     }
+    if (dataClassName == 'TaskEvent') {
+      return deserialize<_io0tje1k.TaskEvent>(data['data']);
+    }
+    if (dataClassName == 'LiveEvent') {
+      return deserialize<_i47x1vkc.LiveEvent>(data['data']);
+    }
     if (dataClassName == 'Project') {
       return deserialize<_ifiazq2p.Project>(data['data']);
     }
@@ -201,9 +221,6 @@ class Protocol extends _isc.SerializationManager
     }
     if (dataClassName == 'Task') {
       return deserialize<_iwn6t6fs.Task>(data['data']);
-    }
-    if (dataClassName == 'TaskEvent') {
-      return deserialize<_io0tje1k.TaskEvent>(data['data']);
     }
     if (dataClassName == 'TaskPriority') {
       return deserialize<_ifg2vma4.TaskPriority>(data['data']);

@@ -27,6 +27,21 @@ const JsonSchema _problemSchema = {
       'type': 'object',
       'description': 'Fields of that Serverpod exception.',
     },
+    'errors': {
+      'type': 'array',
+      'description': 'Where the request body does not match its schema.',
+      'items': {
+        'type': 'object',
+        'properties': {
+          'pointer': {
+            'type': 'string',
+            'description': 'JSON Pointer into the body, e.g. `#/title`.',
+          },
+          'detail': {'type': 'string'},
+        },
+        'required': ['pointer', 'detail'],
+      },
+    },
   },
   'required': ['type', 'status'],
 };
@@ -108,9 +123,7 @@ Map<String, Object?> _operation(RestResource resource, RestMethod method) {
   final problem = {r'$ref': '#/components/responses/Problem'};
 
   return {
-    'operationId':
-        '${resource.variableName}'
-        '${method.name[0].toUpperCase()}${method.name.substring(1)}',
+    'operationId': operationId(resource, method),
     'tags': [resource.className],
     'summary': ?docs?.first,
     if (docs != null && docs.length > 1)
@@ -131,6 +144,10 @@ Map<String, Object?> _operation(RestResource resource, RestMethod method) {
       ..._success(method),
       '400': problem,
       if (secured) ...{'401': problem, '403': problem},
+      if (method.params.any((p) => p.source == ParamSource.path))
+        '404': problem,
+      // A Serverpod exception thrown by the method.
+      if (!method.isStream) '409': problem,
       '500': problem,
     },
     'security': secured
@@ -146,6 +163,16 @@ Map<String, Object?> _operation(RestResource resource, RestMethod method) {
       },
   };
 }
+
+/// The OpenAPI `operationId` of [method], e.g. `v1ProjectsCreate`.
+String operationId(RestResource resource, RestMethod method) =>
+    '${resource.variableName}'
+    '${method.name[0].toUpperCase()}${method.name.substring(1)}';
+
+/// Whether [method] takes a JSON request body.
+bool takesBody(RestMethod method) => method.params.any(
+  (p) => p.source == ParamSource.body || p.source == ParamSource.bodyField,
+);
 
 /// The request body of [method]: the `@FromBody` param's schema, or an
 /// object of its body-field params; `null` when it takes no body.

@@ -61,7 +61,7 @@ class ProjectsRest extends RestEndpoint {
   }
 
   /// `PATCH /api/v1/projects/:id` — renames a project. An archived project
-  /// cannot be renamed: [ProjectArchivedException] (a 400 problem).
+  /// cannot be renamed: [ProjectArchivedException] (a 409 problem).
   @RequireScopes([ExampleScopes.write])
   Future<Project> update(
     Session session, {

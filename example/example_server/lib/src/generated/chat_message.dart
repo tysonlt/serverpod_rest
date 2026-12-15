@@ -18,17 +18,22 @@ abstract class ChatMessage
   ChatMessage._({
     required this.text,
     this.sender,
+    this.sentAt,
   });
 
   factory ChatMessage({
     required String text,
     String? sender,
+    DateTime? sentAt,
   }) = _ChatMessageImpl;
 
   factory ChatMessage.fromJson(Map<String, dynamic> jsonSerialization) {
     return ChatMessage(
       text: jsonSerialization['text'] as String,
       sender: jsonSerialization['sender'] as String?,
+      sentAt: jsonSerialization['sent_at'] == null
+          ? null
+          : _is.DateTimeJsonExtension.fromJson(jsonSerialization['sent_at']),
     );
   }
 
@@ -38,12 +43,16 @@ abstract class ChatMessage
   /// Who sent it; set by the server from the authenticated user.
   String? sender;
 
+  /// When the server relayed it.
+  DateTime? sentAt;
+
   /// Returns a shallow copy of this [ChatMessage]
   /// with some or all fields replaced by the given arguments.
   @_is.useResult
   ChatMessage copyWith({
     String? text,
     String? sender,
+    DateTime? sentAt = const _is.$UndefinedDateTime(),
   });
   @override
   Map<String, dynamic> toJson() {
@@ -51,6 +60,7 @@ abstract class ChatMessage
       '__className__': 'ChatMessage',
       'text': text,
       if (sender != null) 'sender': sender,
+      if (sentAt != null) 'sent_at': sentAt?.toJson(),
     };
   }
 
@@ -60,6 +70,7 @@ abstract class ChatMessage
       '__className__': 'ChatMessage',
       'text': text,
       if (sender != null) 'sender': sender,
+      if (sentAt != null) 'sent_at': sentAt?.toJson(),
     };
   }
 
@@ -75,9 +86,11 @@ class _ChatMessageImpl extends ChatMessage {
   _ChatMessageImpl({
     required String text,
     String? sender,
+    DateTime? sentAt,
   }) : super._(
          text: text,
          sender: sender,
+         sentAt: sentAt,
        );
 
   /// Returns a shallow copy of this [ChatMessage]
@@ -87,10 +100,12 @@ class _ChatMessageImpl extends ChatMessage {
   ChatMessage copyWith({
     String? text,
     Object? sender = _Undefined,
+    DateTime? sentAt = const _is.$UndefinedDateTime(),
   }) {
     return ChatMessage(
       text: text ?? this.text,
       sender: sender is String? ? sender : this.sender,
+      sentAt: sentAt is _is.UndefinedSentinel ? this.sentAt : sentAt,
     );
   }
 }

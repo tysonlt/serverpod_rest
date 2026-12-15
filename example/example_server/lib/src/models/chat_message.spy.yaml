@@ -5,3 +5,5 @@ fields:
   text: String
   ### Who sent it; set by the server from the authenticated user.
   sender: String?
+  ### When the server relayed it.
+  sentAt: DateTime?, jsonKey=sent_at

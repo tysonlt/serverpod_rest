@@ -302,7 +302,9 @@ class ResourceAnalyzer {
           typeCode: typeCode,
           source: source,
           routeParam: routeParam,
-          schema: schemas.schemaFor(formal.type),
+          schema: source == ParamSource.bodyField
+              ? schemas.valueSchemaFor(formal.type)
+              : schemas.schemaFor(formal.type),
           required: !JsonSchemaBuilder.isNullable(formal.type),
         ),
       );

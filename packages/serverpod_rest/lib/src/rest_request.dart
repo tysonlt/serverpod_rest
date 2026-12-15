@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:serverpod/serverpod.dart';
 
 import 'rest_exception.dart';
+import 'rest_schema.dart';
 
 /// Typed access to one REST call's path params, query string and JSON body.
 ///
@@ -21,24 +22,30 @@ class RestRequest {
 
   /// Reads [request]'s body as JSON (when [readBody] is true) and wraps it.
   ///
-  /// An empty body reads as `null`; invalid JSON is a 400.
+  /// An empty body reads as `null`; invalid JSON, or a body that does not
+  /// match [bodySchema], is a 400.
   static Future<RestRequest> read(
     Session session,
     Request request, {
     required bool readBody,
+    RestSchema? bodySchema,
   }) async {
     Object? body;
     if (readBody) {
-      final text = await request.readAsString();
-      if (text.trim().isNotEmpty) {
-        try {
-          body = jsonDecode(text);
-        } on FormatException {
-          throw const RestException.badRequest(
-            'Request body is not valid JSON.',
-          );
-        }
+      try {
+        final text = await request.readAsString();
+        if (text.trim().isNotEmpty) body = jsonDecode(text);
+      } on FormatException {
+        // Bad UTF-8 or bad JSON.
+        throw const RestException.badRequest('Request body is not valid JSON.');
       }
+    }
+    final errors = body == null ? null : bodySchema?.check(body);
+    if (errors != null && errors.isNotEmpty) {
+      throw RestException.badRequest(
+        'Request body does not match its schema.',
+        errors: errors,
+      );
     }
     return RestRequest._(request, session.server.serializationManager, body);
   }

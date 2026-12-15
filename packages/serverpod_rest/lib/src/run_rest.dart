@@ -9,6 +9,7 @@ import 'rest_json.dart';
 import 'rest_problem.dart';
 import 'rest_request.dart';
 import 'rest_response.dart';
+import 'rest_schema.dart';
 
 /// Runs one generated REST route: auth check, argument decoding, the call
 /// itself, and turning the result or error into an HTTP response.
@@ -17,13 +18,16 @@ import 'rest_response.dart';
 /// A `null` result (from a `void` method) becomes 204 No Content; anything
 /// else is encoded with [encodeRestJson] and sent with [successStatus]. A
 /// [RestResponse] result supplies its own status and headers.
-/// [methodScopes] come from the method's `@RequireScopes`.
+/// [methodScopes] come from the method's `@RequireScopes`. A JSON body is
+/// checked against [bodySchema] first, so a mismatch is a 400 that lists
+/// each bad field.
 Future<Result> runRest(
   Session session,
   Request request, {
   required RestEndpoint endpoint,
   Set<Scope> methodScopes = const {},
   required bool readBody,
+  RestSchema? bodySchema,
   required int successStatus,
   required Future<Object?> Function(RestRequest rest) call,
 }) async {
@@ -31,7 +35,12 @@ Future<Result> runRest(
   if (denied != null) return denied;
 
   try {
-    final rest = await RestRequest.read(session, request, readBody: readBody);
+    final rest = await RestRequest.read(
+      session,
+      request,
+      readBody: readBody,
+      bodySchema: bodySchema,
+    );
     final result = await call(rest);
     final response = result is RestResponse ? result : RestResponse(result);
     final body = response.body;
@@ -94,9 +103,11 @@ AuthenticationFailureReason? restAccessFailure(
 
 /// Maps an error thrown by a REST call to an RFC 9457 problem response.
 ///
-/// - [RestException] → its status, with its message as `detail` and `param`.
-/// - `SerializableException` → 400, with the exception's class name as
-///   `exception` and its fields as `data`.
+/// - [RestException] → its status, with its message as `detail`, `param`,
+///   and its body `errors` (each a JSON `pointer` and a `detail`).
+/// - `SerializableException` → 409 Conflict, with the exception's class name
+///   as `exception` and its fields as `data`. The request was valid, but the
+///   method refused it (e.g. a change to an archived record).
 /// - Anything else → 500 with no detail, logged on [session].
 Response restErrorResponse(
   Session session,
@@ -109,10 +120,14 @@ Response restErrorResponse(
         error.statusCode,
         detail: error.message,
         param: error.param,
+        extensions: {
+          if (error.errors.isNotEmpty)
+            'errors': [for (final e in error.errors) e.toJson()],
+        },
       );
     case SerializableException():
       return restProblem(
-        HttpStatus.badRequest,
+        HttpStatus.conflict,
         extensions: {
           'exception': session.server.serializationManager
               .getClassNameForObject(error),

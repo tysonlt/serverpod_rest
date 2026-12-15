@@ -27,7 +27,7 @@ class ChatRest extends RestEndpoint {
     incoming.listen(
       (message) => session.messages.postMessage(
         channel,
-        message.copyWith(sender: sender),
+        message.copyWith(sender: sender, sentAt: DateTime.now()),
       ),
     );
     return session.messages.createStream<ChatMessage>(channel);

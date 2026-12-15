@@ -1,0 +1,8 @@
+# A fixture Serverpod server package. Serverpod's model loader needs this,
+# config/generator.yaml and the client pubspec it points to.
+name: bad_server
+publish_to: none
+environment:
+  sdk: '^3.12.2'
+dependencies:
+  serverpod: 4.2.0

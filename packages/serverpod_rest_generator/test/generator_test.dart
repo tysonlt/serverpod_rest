@@ -56,6 +56,8 @@ void main() {
       expect(source, contains("limit: rest.query<int?>('limit')"));
       expect(source, contains("id: rest.path<UuidValue>('p2', name: 'id')"));
       expect(source, contains('item: rest.body<String>()'));
+      expect(source, contains('final spec = RestSpec(_openApiJson);'));
+      expect(source, contains("bodySchema: spec.requestBody('v1ItemsCreate')"));
       expect(source, contains("name: rest.bodyField<String>('name')"));
       expect(source, contains("due: rest.bodyField<DateTime?>('due')"));
       expect(
@@ -150,7 +152,13 @@ void main() {
               'type': 'object',
               'properties': {
                 'name': {'type': 'string'},
-                'due': {'type': 'string', 'format': 'date-time'},
+                // Nullable body fields allow null; date-times carry an
+                // enforced pattern.
+                'due': {
+                  'type': ['string', 'null'],
+                  'format': 'date-time',
+                  'pattern': startsWith('^'),
+                },
               },
               'required': ['name'],
             },
@@ -195,6 +203,19 @@ void main() {
         {
           'bearerAuth': ['write'],
         },
+      ]);
+    });
+
+    test('documents 404 only where a path param names a resource', () {
+      expect(op('get', '/api/v1/items/{id}')['responses'], contains('404'));
+      expect(op('get', '/api/v1/items')['responses'], isNot(contains('404')));
+    });
+
+    test('lists body schema errors in the problem schema', () {
+      final problem = spec['components']['schemas']['Problem'];
+      expect(problem['properties']['errors']['items']['required'], [
+        'pointer',
+        'detail',
       ]);
     });
 
@@ -291,4 +312,34 @@ void main() {
       );
     },
   );
+
+  test('model schemas follow Serverpod\'s model analyzer: inherited fields, '
+      'JSON keys, enum serialization', () {
+    final file = p.absolute(
+      '..',
+      '..',
+      'example',
+      'example_server',
+      'lib',
+      'src',
+      'generated_rest',
+      'openapi.json',
+    );
+    final schemas =
+        (jsonDecode(File(file).readAsStringSync())
+                as Map<String, dynamic>)['components']['schemas']
+            as Map<String, dynamic>;
+    // TaskEvent extends LiveEvent, which declares occurredAt.
+    expect(schemas['TaskEvent']['properties'].keys, ['occurredAt', 'task']);
+    expect(schemas['TaskEvent']['required'], ['occurredAt', 'task']);
+    // ChatMessage.sentAt has jsonKey=sent_at.
+    expect(schemas['ChatMessage']['properties'].keys, [
+      'text',
+      'sender',
+      'sent_at',
+    ]);
+    // A defaulted field is optional; enums are by name.
+    expect(schemas['Task']['required'], ['projectId', 'title']);
+    expect(schemas['TaskPriority']['enum'], ['low', 'normal', 'high']);
+  });
 }

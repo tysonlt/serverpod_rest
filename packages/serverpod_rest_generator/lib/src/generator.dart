@@ -42,7 +42,13 @@ Future<List<GeneratorError>> generateRestRoutes({
   }
 
   final files = _resourceFiles(apiDir);
-  final schemas = JsonSchemaBuilder(ModelIndex.read(p.join(root, 'lib')));
+  final ModelIndex models;
+  try {
+    models = await ModelIndex.load(root);
+  } on Exception catch (error) {
+    return [GeneratorError(root, null, 'Cannot read Serverpod models: $error')];
+  }
+  final schemas = JsonSchemaBuilder(models);
   final analyzer = ResourceAnalyzer(
     apiDir: apiDir,
     outputDir: p.dirname(output),
